@@ -2,7 +2,10 @@
 //!
 //! Piecewise-linear approximation of the published Swiss avalanche survival curve
 //! (high until ~18 min, steep drop to ~34 % at 35 min, plateau, then decline).
-//! TODO: verify the values against the sources listed in the design doc (§13).
+//! Checked against Wikipedia, "Avalanche rescue" (Swiss study of 422 buried skiers, Nature 368,
+//! p. 21): survival drops "from 92 percent within 15 minutes to only 30 percent after 35 minutes"
+//! and is "near zero after two hours". The curve keeps the commonly cited Swiss values
+//! (91 % at 18 min, 34 % at 35 min), which agree with that summary.
 
 const CURVE: [(f32, f32); 6] = [
     (0.0, 0.93),

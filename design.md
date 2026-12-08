@@ -45,7 +45,7 @@ Simulated as a **generic** three-antenna digital transceiver (not based on a spe
 
 | Phase | Range (approx.) | Player behaviour | Simulation |
 |---|---|---|---|
-| Signal search | no signal | Walk search strips (~20–40 m wide) across the debris | No reading until within receiving range (~40–50 m) |
+| Signal search | no signal | Walk search strips (~20–40 m wide) across the debris | No reading until within receiving range (~40–50 m; the game uses 50 m, a conservative value: Wikipedia, *Avalanche rescue*, says up to 80 m) |
 | Coarse search | ~40 m → 3 m | Follow the arrow along the curved flux line | Direction follows the dipole field lines, not a straight line to the victim |
 | Fine search | 3 m → pinpoint | Transceiver low to the snow, bracket in a cross pattern | Arrow disappears; only distance shown; readings sensitive to height and speed |
 | Pinpoint | — | Mark the lowest reading | Marker placed on the snow |
@@ -83,6 +83,7 @@ Shown after each scenario:
 ## 4. Survival model
 
 - Each victim has a survival probability that decreases over game time following the published avalanche survival curve (high for ~15 min, steep drop to ~30% around 35 min, slower decline afterwards).
+- Values used (`src/sim/survival.rs`): 93 % at 0 min, 91 % at 18 min, 34 % at 35 min, 27 % at 90 min, 7 % at 130 min. Source: Wikipedia, *Avalanche rescue* (Swiss study of 422 buried skiers: 92 % within 15 min, 30 % after 35 min, near zero after two hours).
 - Burial depth and visible body parts can modify the curve (to be decided; keep simple for the MVP).
 - There is no hard "game over": the scenario ends when all victims are uncovered or a maximum time is reached. The score is based on survival outcomes.
 

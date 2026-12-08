@@ -12,9 +12,9 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 - [x] Bevy game in `src/game/`: world, camera, player, input (keyboard + touch), rescue logic,
       HUD, title, debrief, dev tour
 - [x] Web build setup: `index.html` (trunk), GitHub Pages workflow
-- [ ] `cargo test --lib` passes
-- [ ] Native build compiles with no warnings
-- [ ] git repository initialised, baseline committed
+- [x] `cargo test --lib` passes (18 tests)
+- [x] Native build compiles with no warnings
+- [x] git repository initialised, baseline committed
 
 ## M1 — Playable loop verified
 - [ ] Run the dev tour (`SNOW_RESCUE_TOUR=dir cargo run`) and check the screenshots of every
@@ -27,8 +27,9 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 - [ ] Outlines (post-process or inverted hull) if they work on WebGL2; otherwise skip and note why
 
 ## M3 — Content checks
-- [ ] Survival curve values checked against the sources (design.md §13); remove the TODO
-- [ ] Transceiver range and probe spacing noted with sources in design.md
+- [x] Survival curve values checked against the sources (design.md §13); remove the TODO
+- [x] Transceiver range noted with source in design.md
+- [ ] Probe spacing (25 cm) and dig start (1.5 × depth): not on Wikipedia; check White Risk / Suva
 
 ## M4 — Web build
 - [ ] `wasm32-unknown-unknown` build compiles (`cargo build --target wasm32-unknown-unknown`)
