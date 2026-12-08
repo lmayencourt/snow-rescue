@@ -6,6 +6,7 @@ use super::{
     AppState,
     input::{Action, Actions},
     player::Player,
+    toon::{self, ToonMaterials},
 };
 use crate::sim::{
     self,
@@ -161,6 +162,7 @@ pub struct RescueAssets {
     snow_mat: Handle<StandardMaterial>,
     victim: Handle<Mesh>,
     victim_mat: Handle<StandardMaterial>,
+    ink: Handle<StandardMaterial>,
 }
 
 #[derive(Component)]
@@ -193,6 +195,7 @@ fn load_assets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    toon: Res<ToonMaterials>,
 ) {
     let unlit = |c: Color| StandardMaterial { base_color: c, unlit: true, ..default() };
     commands.insert_resource(RescueAssets {
@@ -203,20 +206,18 @@ fn load_assets(
         probe_hit_mat: materials.add(unlit(Color::srgb(1.0, 0.45, 0.1))),
         flag: meshes.add(Cuboid::new(0.35, 0.22, 0.02)),
         flag_mat: materials.add(unlit(Color::srgb(1.0, 0.8, 0.1))),
-        hole: meshes.add(Cylinder::new(1.0, 1.0)),
-        hole_mat: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.45, 0.58, 0.85),
-            perceptual_roughness: 1.0,
-            ..default()
-        }),
-        pile: meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap()),
-        snow_mat: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.95, 0.97, 1.0),
-            perceptual_roughness: 1.0,
-            ..default()
-        }),
-        victim: meshes.add(Capsule3d::new(0.25, 1.2)),
-        victim_mat: materials.add(Color::srgb(0.85, 0.15, 0.2)),
+        // Toon objects (see `toon`): colours are baked into the meshes.
+        hole: meshes.add(toon::mesh(Cylinder::new(1.0, 1.0), Color::srgb(0.45, 0.58, 0.85), Quat::IDENTITY)),
+        hole_mat: toon.surface.clone(),
+        pile: meshes.add(toon::mesh(Sphere::new(1.0).mesh().ico(1).unwrap(), Color::srgb(0.95, 0.97, 1.0), Quat::IDENTITY)),
+        snow_mat: toon.surface.clone(),
+        victim: meshes.add(toon::mesh(
+            Capsule3d::new(0.25, 1.2),
+            Color::srgb(0.85, 0.15, 0.2),
+            Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+        )),
+        victim_mat: toon.surface.clone(),
+        ink: toon.ink.clone(),
     });
 }
 
@@ -555,14 +556,22 @@ fn update_dig(
         ));
         // Show the victim in the hole.
         let body = rescue.scenario.body;
-        commands.spawn((
-            Mesh3d(assets.victim.clone()),
-            MeshMaterial3d(assets.victim_mat.clone()),
-            Transform::from_translation(surface(body.center) + Vec3::Y * 0.1).with_rotation(
-                Quat::from_rotation_y(body.along.x.atan2(body.along.y)) * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
-            ),
-            DespawnOnExit(AppState::Playing),
-        ));
+        commands
+            .spawn((
+                Mesh3d(assets.victim.clone()),
+                MeshMaterial3d(assets.victim_mat.clone()),
+                Transform::from_translation(surface(body.center) + Vec3::Y * 0.1).with_rotation(
+                    Quat::from_rotation_y(body.along.x.atan2(body.along.y)) * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+                ),
+                DespawnOnExit(AppState::Playing),
+            ))
+            .with_children(|v| {
+                v.spawn((
+                    Mesh3d(assets.victim.clone()),
+                    MeshMaterial3d(assets.ink.clone()),
+                    Transform::from_scale(Vec3::splat(1.1)),
+                ));
+            });
     }
 }
 

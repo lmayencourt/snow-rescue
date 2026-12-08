@@ -49,5 +49,15 @@ cargo test --lib
   title and debrief screens.
 - `.github/workflows/pages.yml`: builds the web version with trunk and deploys it to GitHub Pages.
 
+If the native build cannot use the GPU (seen in virtual machines: "DeviceLost" errors), run it
+on Mesa's software Vulkan driver, with WebGL2-level features like the web build:
+
+```sh
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json WGPU_BACKEND=vulkan \
+  WGPU_ADAPTER_NAME=llvmpipe WGPU_SETTINGS_PRIO=webgl2 cargo run
+```
+
+On machines with little memory, build with `cargo build -j 2`.
+
 Development helper: `SNOW_RESCUE_TOUR=/some/dir cargo run` plays a scenario automatically and
 saves screenshots of each step.

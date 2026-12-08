@@ -17,14 +17,20 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 - [x] git repository initialised, baseline committed
 
 ## M1 — Playable loop verified
-- [ ] Run the dev tour (`SNOW_RESCUE_TOUR=dir cargo run`) and check the screenshots of every
+- [x] Run the dev tour (`SNOW_RESCUE_TOUR=dir cargo run`) and check the screenshots of every
       step: title, signal/coarse/fine search, probing, digging, debrief
-- [ ] Fix any bugs found in the loop (phase transitions, end of scenario, restart)
+- [x] Fix bugs found in the loop: HUD crashed on entering a scenario (duplicate
+      `BackgroundColor`); player hid the probing grid and the dig hole; debrief panel
+      translucent and its bullet glyph missing from the font
+- Note: this VM's GPU (Virtio-GPU Venus) loses the Vulkan device and its GL surface has no
+  present modes. The game runs on Mesa's software Vulkan instead, see README.
 
 ## M2 — Toon look (design.md §7, MVP: "toon shading; outlines if feasible")
-- [ ] Toon / cel material with banded lighting and blue–violet coloured shadows
-- [ ] Apply it to terrain, trees, rocks, player, markers
-- [ ] Outlines (post-process or inverted hull) if they work on WebGL2; otherwise skip and note why
+- [x] Toon / cel shading with three bands and blue–violet shade, baked into vertex colours of
+      unlit flat-shaded meshes (`src/game/toon.rs`); no custom shader (Bevy 0.20 shaders are
+      WESL), so it works the same on WebGL2 and phones. Tonemapping off to keep the palette.
+- [x] Applied to terrain, trees, rocks, peaks, player, hole, snow pile, victim
+- [x] Outlines with inverted hulls on trees, rocks, player and victim
 
 ## M3 — Content checks
 - [x] Survival curve values checked against the sources (design.md §13); remove the TODO

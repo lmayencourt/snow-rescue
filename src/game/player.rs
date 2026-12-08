@@ -3,7 +3,12 @@
 
 use bevy::prelude::*;
 
-use super::{AppState, input::Controls, rescue::Rescue};
+use super::{
+    AppState,
+    input::Controls,
+    rescue::{Rescue, Tool},
+    toon::{self, ToonMaterials},
+};
 use crate::sim::terrain;
 
 #[derive(Component, Debug)]
@@ -36,12 +41,12 @@ fn spawn_player(
     mut commands: Commands,
     rescue: Res<Rescue>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    toon: Res<ToonMaterials>,
 ) {
     let start = rescue.scenario.start;
-    let jacket = materials.add(Color::srgb(0.15, 0.45, 0.75));
-    let pack = materials.add(Color::srgb(0.95, 0.55, 0.1));
-    let skin = materials.add(Color::srgb(0.95, 0.8, 0.7));
+    let body = meshes.add(toon::mesh(Capsule3d::new(0.28, 0.9), Color::srgb(0.15, 0.45, 0.75), Quat::IDENTITY));
+    let head = meshes.add(toon::mesh(Sphere::new(0.2).mesh().uv(10, 7), Color::srgb(0.95, 0.8, 0.7), Quat::IDENTITY));
+    let pack = meshes.add(toon::mesh(Cuboid::new(0.4, 0.5, 0.22), Color::srgb(0.95, 0.55, 0.1), Quat::IDENTITY));
     commands
         .spawn((
             Player { yaw: 0.0, slow: false, path_timer: 0.0 },
@@ -50,10 +55,10 @@ fn spawn_player(
             DespawnOnExit(AppState::Playing),
         ))
         .with_children(|p| {
-            p.spawn((Mesh3d(meshes.add(Capsule3d::new(0.28, 0.9))), MeshMaterial3d(jacket), Transform::from_xyz(0.0, 0.75, 0.0)));
-            p.spawn((Mesh3d(meshes.add(Sphere::new(0.2))), MeshMaterial3d(skin), Transform::from_xyz(0.0, 1.55, 0.0)));
+            toon::spawn_outlined(p, body, &toon, Transform::from_xyz(0.0, 0.75, 0.0), 0.08);
+            toon::spawn_outlined(p, head, &toon, Transform::from_xyz(0.0, 1.55, 0.0), 0.12);
             // Backpack on the back (local +z, the model looks towards -z).
-            p.spawn((Mesh3d(meshes.add(Cuboid::new(0.4, 0.5, 0.22))), MeshMaterial3d(pack), Transform::from_xyz(0.0, 0.95, 0.3)));
+            toon::spawn_outlined(p, pack, &toon, Transform::from_xyz(0.0, 0.95, 0.3), 0.1);
         });
 }
 
@@ -61,9 +66,11 @@ pub fn move_player(
     time: Res<Time>,
     controls: Res<Controls>,
     mut rescue: ResMut<Rescue>,
-    player: Single<(&mut Player, &mut Transform)>,
+    player: Single<(&mut Player, &mut Transform, &mut Visibility)>,
 ) {
-    let (mut player, mut transform) = player.into_inner();
+    let (mut player, mut transform, mut visibility) = player.into_inner();
+    // Hidden while probing, so the camera can look straight down at the probing grid.
+    visibility.set_if_neq(if rescue.tool == Tool::Probe { Visibility::Hidden } else { Visibility::Inherited });
     let dt = time.delta_secs();
     player.slow = controls.slow;
 

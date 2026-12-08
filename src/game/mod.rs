@@ -9,6 +9,7 @@ mod input;
 mod player;
 mod rescue;
 mod title;
+mod toon;
 mod ui;
 mod world;
 
@@ -39,6 +40,7 @@ impl Plugin for GamePlugin {
                 ..default()
             })
             .init_state::<AppState>()
+            .add_plugins(toon::plugin)
             .add_plugins((
                 world::plugin,
                 camera::plugin,

@@ -154,7 +154,7 @@ fn spawn_panel(mut commands: Commands, rescue: Res<Rescue>) {
                 overflow: Overflow::scroll_y(),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.07, 0.10, 0.20, 0.92)),
+            BackgroundColor(Color::srgb(0.07, 0.10, 0.20)),
             DespawnOnExit(AppState::Debrief),
         ))
         .with_children(|p| {
@@ -181,7 +181,7 @@ fn spawn_panel(mut commands: Commands, rescue: Res<Rescue>) {
 
             p.spawn(text("Tips", 15.0, ACCENT));
             for tip in record.tips() {
-                p.spawn(text(format!("• {tip}"), 14.0, TEXT));
+                p.spawn(text(format!("- {tip}"), 14.0, TEXT));
             }
 
             p.spawn(text("Map", 15.0, ACCENT));

@@ -121,12 +121,11 @@ fn spawn_hud(mut commands: Commands) {
         .with_children(|c| {
             c.spawn(panel(Node { max_width: px(620), ..default() }))
                 .with_child((text("", 16.0, TEXT), HintText));
-            c.spawn((
-                panel(Node { max_width: px(620), ..default() }),
-                BackgroundColor(Color::srgba(0.95, 0.5, 0.12, 0.92)),
-                MessageBox,
-            ))
-            .with_child((text("", 16.0, INK), MessageText));
+            // `panel` already has a background: override it after spawning (a bundle may not
+            // contain the same component twice).
+            c.spawn((panel(Node { max_width: px(620), ..default() }), MessageBox))
+                .insert(BackgroundColor(Color::srgba(0.95, 0.5, 0.12, 0.92)))
+                .with_child((text("", 16.0, INK), MessageText));
         });
 
         // Right: tool buttons.

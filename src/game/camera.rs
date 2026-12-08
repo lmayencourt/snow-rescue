@@ -5,6 +5,7 @@ use bevy::{
     camera::ScalingMode,
     picking::mesh_picking::MeshPickingCamera,
     prelude::*,
+    render::view::Tonemapping,
     window::PrimaryWindow,
 };
 
@@ -44,6 +45,8 @@ fn spawn_camera(mut commands: Commands) {
         Camera3d::default(),
         MeshPickingCamera,
         DistanceFog::default(),
+        // The toon palette is baked into unlit colours: show them as they are.
+        Tonemapping::None,
         Transform::from_xyz(0.0, 30.0, 150.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 }
@@ -90,13 +93,15 @@ fn follow_player(
     let p = transform.translation;
     let f = player.facing();
     let forward = Vec3::new(f.x, 0.0, f.y);
-    let (back, up, look_ahead) = match (rescue.tool, rescue.dig.is_some()) {
-        // Close, steep view of the probing grid.
-        (Tool::Probe, _) => (1.4, 2.6, 0.4),
-        (Tool::Shovel, true) => (3.5, 3.2, 1.0),
-        _ => (6.5, 3.4, 3.0),
+    let right = Vec3::new(-f.y, 0.0, f.x);
+    let (back, side, up, look_ahead) = match (rescue.tool, rescue.dig.is_some()) {
+        // Nearly top-down view of the probing grid (the player is hidden meanwhile).
+        (Tool::Probe, _) => (0.6, 0.0, 3.0, 0.3),
+        // From the side, so the player does not hide the hole.
+        (Tool::Shovel, true) => (1.5, 3.0, 3.6, 1.0),
+        _ => (6.5, 0.0, 3.4, 3.0),
     };
-    let eye = p - forward * back + Vec3::Y * up;
+    let eye = p - forward * back + right * side + Vec3::Y * up;
     let eye = eye.max(Vec3::new(f32::MIN, terrain::height(eye.x, eye.z) + 1.0, f32::MIN));
     let target = Transform::from_translation(eye).looking_at(p + forward * look_ahead + Vec3::Y * 0.6, Vec3::Y);
 
