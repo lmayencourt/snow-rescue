@@ -1,0 +1,27 @@
+[package]
+name = "snow-rescue"
+version = "0.1.0"
+edition = "2024"
+description = "A small educational game about avalanche companion rescue"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
+
+# Faster dev builds: optimise dependencies, keep our own code quick to compile.
+[profile.dev]
+opt-level = 1
+# Full debug info makes linking Bevy very slow and memory hungry.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+# Small web builds.
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

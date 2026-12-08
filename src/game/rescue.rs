@@ -1,0 +1,582 @@
+//! The rescue itself: clock, transceiver, marker, probing and digging.
+
+use bevy::prelude::*;
+
+use super::{
+    AppState,
+    input::{Action, Actions},
+    player::Player,
+};
+use crate::sim::{
+    self,
+    analysis::{Phase, RescueRecord},
+    dig, probe,
+    rng::Rng,
+    scenario::Scenario,
+    survival,
+    terrain,
+    transceiver::{Reading, Transmitter},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Transceiver,
+    Probe,
+    Shovel,
+}
+
+/// An ongoing excavation.
+#[derive(Debug)]
+pub struct Dig {
+    pub start: Vec2,
+    pub needed: f32,
+    pub work: f32,
+    /// Real seconds since digging started (drives the rhythm cursor).
+    pub elapsed: f32,
+    pub strokes: u32,
+    pub good_strokes: u32,
+    pub cooldown: f32,
+    /// Feedback of the last stroke: (was good, seconds ago).
+    pub last_stroke: Option<(bool, f32)>,
+}
+
+impl Dig {
+    pub fn progress(&self) -> f32 {
+        (self.work / self.needed).clamp(0.0, 1.0)
+    }
+}
+
+/// State of the current rescue scenario. Kept after the scenario ends, for the debrief.
+#[derive(Resource)]
+pub struct Rescue {
+    pub scenario: Scenario,
+    rng: Rng,
+    pub phase: Phase,
+    /// Game minutes since the avalanche.
+    pub game_minutes: f32,
+    pub record: RescueRecord,
+    pub tool: Tool,
+    /// Transceiver switched from SEND to SEARCH.
+    pub searching: bool,
+    /// What the transceiver screen shows (`None`: no signal).
+    pub reading: Option<Reading>,
+    reading_timer: f32,
+    pub marker: Option<Vec2>,
+    /// Probe strikes and whether they hit.
+    pub probes: Vec<(Vec2, bool)>,
+    pub probe_hit: Option<Vec2>,
+    probe_busy: f32,
+    pub dig: Option<Dig>,
+    /// Player positions sampled during the search (x, z).
+    pub path: Vec<Vec2>,
+    /// Short message shown to the player, with remaining seconds.
+    pub message: Option<(String, f32)>,
+    /// Seconds before switching to the debrief, once the scenario is over.
+    finishing: Option<f32>,
+    fine_search: (f32, f32),
+    last_position: Option<Vec2>,
+}
+
+impl Rescue {
+    pub fn new(seed: u64) -> Self {
+        let mut rng = Rng::new(seed);
+        let scenario = Scenario::generate(&mut rng);
+        let depth = scenario.body.depth;
+        Self {
+            scenario,
+            rng,
+            phase: Phase::Start,
+            game_minutes: 0.0,
+            record: RescueRecord { depth, ..default() },
+            tool: Tool::Transceiver,
+            searching: false,
+            reading: None,
+            reading_timer: 0.0,
+            marker: None,
+            probes: Vec::new(),
+            probe_hit: None,
+            probe_busy: 0.0,
+            dig: None,
+            path: Vec::new(),
+            message: None,
+            finishing: None,
+            fine_search: (0.0, 0.0),
+            last_position: None,
+        }
+    }
+
+    pub fn transmitter(&self) -> &Transmitter {
+        &self.scenario.transmitter
+    }
+
+    pub fn survival(&self) -> f32 {
+        survival::survival(self.game_minutes)
+    }
+
+    pub fn can_move(&self) -> bool {
+        self.finishing.is_none()
+            && match self.tool {
+                Tool::Transceiver => true,
+                Tool::Probe => false,
+                Tool::Shovel => self.dig.is_none(),
+            }
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.finishing.is_some()
+    }
+
+    fn say(&mut self, text: impl Into<String>) {
+        self.message = Some((text.into(), 4.0));
+    }
+
+    fn set_phase(&mut self, phase: Phase) {
+        if phase > self.phase {
+            self.phase = phase;
+        }
+    }
+}
+
+/// The rescue logic systems, for ordering.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Systems;
+
+/// Seed for the next scenario.
+#[derive(Resource, Default)]
+pub struct Seed(pub u64);
+
+/// Shared meshes and materials for the objects placed during a rescue.
+#[derive(Resource)]
+pub struct RescueAssets {
+    dot: Handle<Mesh>,
+    dot_mat: Handle<StandardMaterial>,
+    pole: Handle<Mesh>,
+    probe_mat: Handle<StandardMaterial>,
+    probe_hit_mat: Handle<StandardMaterial>,
+    flag: Handle<Mesh>,
+    flag_mat: Handle<StandardMaterial>,
+    hole: Handle<Mesh>,
+    hole_mat: Handle<StandardMaterial>,
+    pile: Handle<Mesh>,
+    snow_mat: Handle<StandardMaterial>,
+    victim: Handle<Mesh>,
+    victim_mat: Handle<StandardMaterial>,
+}
+
+#[derive(Component)]
+pub struct ProbeDot(pub Vec2);
+
+#[derive(Component)]
+struct MarkerFlag;
+
+#[derive(Component)]
+struct DigHole;
+
+#[derive(Component)]
+struct SnowPile;
+
+pub fn plugin(app: &mut App) {
+    app.init_resource::<Seed>()
+        .add_systems(Startup, load_assets)
+        .add_systems(OnEnter(AppState::Playing), setup)
+        .add_systems(
+            Update,
+            (tick_clock, handle_actions, update_transceiver, update_dig, update_finish)
+                .chain()
+                .in_set(Systems)
+                .after(super::player::move_player)
+                .run_if(in_state(AppState::Playing)),
+        );
+}
+
+fn load_assets(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let unlit = |c: Color| StandardMaterial { base_color: c, unlit: true, ..default() };
+    commands.insert_resource(RescueAssets {
+        dot: meshes.add(Cylinder::new(0.045, 0.02)),
+        dot_mat: materials.add(unlit(Color::srgb(0.25, 0.35, 0.65))),
+        pole: meshes.add(Cylinder::new(0.012, 1.0)),
+        probe_mat: materials.add(Color::srgb(0.75, 0.75, 0.8)),
+        probe_hit_mat: materials.add(unlit(Color::srgb(1.0, 0.45, 0.1))),
+        flag: meshes.add(Cuboid::new(0.35, 0.22, 0.02)),
+        flag_mat: materials.add(unlit(Color::srgb(1.0, 0.8, 0.1))),
+        hole: meshes.add(Cylinder::new(1.0, 1.0)),
+        hole_mat: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.45, 0.58, 0.85),
+            perceptual_roughness: 1.0,
+            ..default()
+        }),
+        pile: meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap()),
+        snow_mat: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.95, 0.97, 1.0),
+            perceptual_roughness: 1.0,
+            ..default()
+        }),
+        victim: meshes.add(Capsule3d::new(0.25, 1.2)),
+        victim_mat: materials.add(Color::srgb(0.85, 0.15, 0.2)),
+    });
+}
+
+pub fn setup(mut commands: Commands, seed: Res<Seed>) {
+    commands.insert_resource(Rescue::new(seed.0));
+}
+
+fn tick_clock(time: Res<Time>, mut rescue: ResMut<Rescue>) {
+    if rescue.is_over() {
+        return;
+    }
+    let minutes = time.delta_secs() * sim::TIME_SCALE / 60.0;
+    rescue.game_minutes += minutes;
+    let phase = rescue.phase;
+    rescue.record.phase_minutes[phase.index()] += minutes;
+    if let Some((_, t)) = &mut rescue.message {
+        *t -= time.delta_secs();
+        if *t <= 0.0 {
+            rescue.message = None;
+        }
+    }
+    rescue.probe_busy = (rescue.probe_busy - time.delta_secs()).max(0.0);
+    if rescue.game_minutes >= sim::MAX_GAME_MINUTES {
+        rescue.say("Time is up.");
+        rescue.finishing = Some(2.5);
+    }
+}
+
+fn surface(p: Vec2) -> Vec3 {
+    Vec3::new(p.x, terrain::height(p.x, p.y), p.y)
+}
+
+fn handle_actions(
+    mut commands: Commands,
+    mut actions: ResMut<Actions>,
+    mut rescue: ResMut<Rescue>,
+    player: Single<&Transform, With<Player>>,
+    assets: Res<RescueAssets>,
+    dots: Query<Entity, With<ProbeDot>>,
+    mut flag: Query<&mut Transform, (With<MarkerFlag>, Without<Player>)>,
+) {
+    let pos = Vec2::new(player.translation.x, player.translation.z);
+    for action in std::mem::take(&mut actions.0) {
+        if rescue.is_over() {
+            break;
+        }
+        // Once digging has started, the shovel stays in hand.
+        if rescue.dig.is_some() && !matches!(action, Action::Dig | Action::Shovel) {
+            rescue.say("Keep digging!");
+            continue;
+        }
+        match action {
+            Action::Transceiver => {
+                if !rescue.searching {
+                    rescue.searching = true;
+                    rescue.set_phase(Phase::SignalSearch);
+                    rescue.say("Transceiver in SEARCH mode.");
+                }
+                rescue.tool = Tool::Transceiver;
+                despawn_dots(&mut commands, &dots);
+            }
+            Action::Probe => {
+                if !rescue.searching {
+                    rescue.say("First switch your transceiver to SEARCH (1).");
+                    continue;
+                }
+                if rescue.tool == Tool::Probe {
+                    continue;
+                }
+                rescue.tool = Tool::Probe;
+                // Where the player decided to probe: the marker if close, else where they stand.
+                let center = rescue.marker.filter(|m| m.distance(pos) < 2.5).unwrap_or(pos);
+                let tx = rescue.transmitter().position;
+                rescue.record.pinpoint_error = Some(center.distance(Vec2::new(tx.x, tx.z)));
+                rescue.set_phase(Phase::Probing);
+                spawn_dots(&mut commands, &assets, center);
+            }
+            Action::Shovel => {
+                if rescue.probe_hit.is_none() {
+                    rescue.say("You need a probe hit before digging.");
+                    continue;
+                }
+                if rescue.tool != Tool::Shovel {
+                    rescue.tool = Tool::Shovel;
+                    despawn_dots(&mut commands, &dots);
+                }
+            }
+            Action::Mark => {
+                if rescue.tool != Tool::Transceiver || !rescue.searching {
+                    rescue.say("Use the transceiver to find where to mark.");
+                    continue;
+                }
+                rescue.marker = Some(pos);
+                let t = Transform::from_translation(surface(pos));
+                if let Ok(mut flag) = flag.single_mut() {
+                    *flag = t;
+                } else {
+                    commands
+                        .spawn((MarkerFlag, t, Visibility::default(), DespawnOnExit(AppState::Playing)))
+                        .with_children(|f| {
+                            f.spawn((
+                                Mesh3d(assets.pole.clone()),
+                                MeshMaterial3d(assets.probe_mat.clone()),
+                                Transform::from_xyz(0.0, 0.5, 0.0).with_scale(Vec3::new(1.5, 1.0, 1.5)),
+                            ));
+                            f.spawn((
+                                Mesh3d(assets.flag.clone()),
+                                MeshMaterial3d(assets.flag_mat.clone()),
+                                Transform::from_xyz(0.18, 0.88, 0.0),
+                            ));
+                        });
+                }
+                rescue.say("Marker placed. Now probe around it (2).");
+            }
+            Action::ProbeAt(at) => {
+                if rescue.tool != Tool::Probe || rescue.probe_busy > 0.0 {
+                    continue;
+                }
+                rescue.probe_busy = 0.6;
+                rescue.record.probe_count += 1;
+                let hit = rescue.scenario.body.probe(at);
+                rescue.probes.push((at, hit.is_some()));
+                // The probe stays in the snow on a hit; a miss leaves a small hole.
+                let (len, mat) = match hit {
+                    Some(depth) => (0.6 + (probe::PROBE_LENGTH - depth), assets.probe_hit_mat.clone()),
+                    None => (0.08, assets.probe_mat.clone()),
+                };
+                commands.spawn((
+                    Mesh3d(assets.pole.clone()),
+                    MeshMaterial3d(mat),
+                    Transform::from_translation(surface(at) + Vec3::Y * len / 2.0)
+                        .with_scale(Vec3::new(1.0, len, 1.0)),
+                    DespawnOnExit(AppState::Playing),
+                ));
+                match hit {
+                    Some(depth) if rescue.probe_hit.is_none() => {
+                        rescue.probe_hit = Some(at);
+                        rescue.say(format!(
+                            "Probe hit at {depth:.1} m! Leave the probe in and take the shovel (3)."
+                        ));
+                    }
+                    Some(depth) => rescue.say(format!("Hit again at {depth:.1} m.")),
+                    None => rescue.say("Nothing. Keep probing in a spiral, 25 cm apart."),
+                }
+            }
+            Action::Dig => {
+                if rescue.tool != Tool::Shovel {
+                    if rescue.tool == Tool::Transceiver && rescue.probe_hit.is_some() {
+                        rescue.say("Take the shovel first (3).");
+                    }
+                    continue;
+                }
+                let Some(probe_at) = rescue.probe_hit else { continue };
+                match &mut rescue.dig {
+                    None => {
+                        let distance = pos.distance(probe_at);
+                        if distance > dig::MAX_START_DISTANCE {
+                            rescue.say(format!("You are {distance:.0} m from the probe. Move closer."));
+                            continue;
+                        }
+                        let depth = rescue.scenario.body.depth;
+                        let factor = dig::technique_factor(depth, probe_at, pos);
+                        rescue.record.dig_start_downhill = Some(pos.y - probe_at.y);
+                        rescue.record.dig_technique = Some(factor);
+                        rescue.set_phase(Phase::Digging);
+                        rescue.dig = Some(Dig {
+                            start: pos,
+                            needed: dig::work_needed(depth, factor),
+                            work: 0.0,
+                            elapsed: 0.0,
+                            strokes: 0,
+                            good_strokes: 0,
+                            cooldown: 0.0,
+                            last_stroke: None,
+                        });
+                        spawn_hole(&mut commands, &assets, pos, probe_at);
+                    }
+                    Some(dig) => {
+                        if dig.cooldown > 0.0 {
+                            continue;
+                        }
+                        let good = dig::rhythm::is_good(dig::rhythm::cursor(dig.elapsed));
+                        dig.work += if good { dig::GOOD_STROKE } else { dig::POOR_STROKE };
+                        dig.strokes += 1;
+                        dig.good_strokes += good as u32;
+                        dig.cooldown = 0.4;
+                        dig.last_stroke = Some((good, 0.0));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn spawn_dots(commands: &mut Commands, assets: &RescueAssets, center: Vec2) {
+    for p in probe::grid(center, 1.5) {
+        commands
+            .spawn((
+                ProbeDot(p),
+                Mesh3d(assets.dot.clone()),
+                MeshMaterial3d(assets.dot_mat.clone()),
+                Transform::from_translation(surface(p) + Vec3::Y * 0.03),
+                Pickable::default(),
+                DespawnOnExit(AppState::Playing),
+            ))
+            .observe(on_dot_pressed);
+    }
+}
+
+fn on_dot_pressed(
+    press: On<PointerPress>,
+    mut commands: Commands,
+    dots: Query<&ProbeDot>,
+    mut actions: ResMut<Actions>,
+) {
+    if let Ok(dot) = dots.get(press.entity) {
+        actions.0.push(Action::ProbeAt(dot.0));
+        commands.entity(press.entity).despawn();
+    }
+}
+
+fn despawn_dots(commands: &mut Commands, dots: &Query<Entity, With<ProbeDot>>) {
+    for dot in dots {
+        commands.entity(dot).despawn();
+    }
+}
+
+fn spawn_hole(commands: &mut Commands, assets: &RescueAssets, start: Vec2, probe_at: Vec2) {
+    // The hole grows from the start position towards the probe.
+    let mid = (start + probe_at) / 2.0;
+    commands.spawn((
+        DigHole,
+        Mesh3d(assets.hole.clone()),
+        MeshMaterial3d(assets.hole_mat.clone()),
+        Transform::from_translation(surface(mid)).with_scale(Vec3::new(0.01, 0.05, 0.01)),
+        DespawnOnExit(AppState::Playing),
+    ));
+    // Snow is moved aside, downhill of the hole.
+    let side = Vec2::new(if start.x >= probe_at.x { 1.6 } else { -1.6 }, 0.8);
+    commands.spawn((
+        SnowPile,
+        Mesh3d(assets.pile.clone()),
+        MeshMaterial3d(assets.snow_mat.clone()),
+        Transform::from_translation(surface(start + side)).with_scale(Vec3::splat(0.01)),
+        DespawnOnExit(AppState::Playing),
+    ));
+}
+
+fn update_transceiver(time: Res<Time>, mut rescue: ResMut<Rescue>, player: Single<(&Transform, &Player)>) {
+    let (transform, player) = *player;
+    let pos = Vec2::new(transform.translation.x, transform.translation.z);
+
+    // Speed in the fine search, for the debrief.
+    if let Some(last) = rescue.last_position
+        && rescue.phase == Phase::FineSearch
+    {
+        rescue.fine_search.0 += last.distance(pos);
+        rescue.fine_search.1 += time.delta_secs();
+        let (d, t) = rescue.fine_search;
+        if t > 1.0 {
+            rescue.record.fine_search_speed = Some(d / t);
+        }
+    }
+    rescue.last_position = Some(pos);
+
+    if !rescue.searching || rescue.tool != Tool::Transceiver {
+        return;
+    }
+    rescue.reading_timer -= time.delta_secs();
+    if rescue.reading_timer > 0.0 {
+        return;
+    }
+    rescue.reading_timer = 0.25;
+
+    // The device is held in front of the body; low to the snow when moving slowly.
+    let ahead = player.facing() * 0.3;
+    let height = if player.slow { 0.25 } else { 1.0 };
+    let device = Vec3::new(pos.x + ahead.x, terrain::height(pos.x + ahead.x, pos.y + ahead.y) + height, pos.y + ahead.y);
+    let noise = 1.0 + 0.03 * rescue.rng.gaussian();
+    let reading = rescue.transmitter().read(device).map(|r| Reading { distance: r.distance * noise, ..r });
+    rescue.reading = reading;
+
+    if let Some(r) = reading {
+        rescue.set_phase(Phase::CoarseSearch);
+        if r.direction.is_none() {
+            rescue.set_phase(Phase::FineSearch);
+        }
+    }
+}
+
+fn update_dig(
+    time: Res<Time>,
+    mut rescue: ResMut<Rescue>,
+    mut hole: Query<&mut Transform, (With<DigHole>, Without<SnowPile>)>,
+    mut pile: Query<&mut Transform, (With<SnowPile>, Without<DigHole>)>,
+    mut commands: Commands,
+    assets: Res<RescueAssets>,
+) {
+    let dt = time.delta_secs();
+    let depth = rescue.scenario.body.depth;
+    let probe_hit = rescue.probe_hit;
+    let Some(dig) = &mut rescue.dig else { return };
+    dig.elapsed += dt;
+    dig.cooldown = (dig.cooldown - dt).max(0.0);
+    if let Some((_, age)) = &mut dig.last_stroke {
+        *age += dt;
+    }
+    let progress = dig.progress();
+    let done = dig.work >= dig.needed;
+    let ratio = dig.good_strokes as f32 / dig.strokes.max(1) as f32;
+
+    let probe_at = probe_hit.unwrap_or(dig.start);
+    let length = dig.start.distance(probe_at) + 1.4;
+    for mut t in &mut hole {
+        let r = 0.3 + 0.6 * progress;
+        t.scale = Vec3::new(r, 0.06 + depth * progress * 0.3, length * (0.3 + 0.35 * progress));
+        let dir = probe_at - dig.start;
+        if dir.length() > 0.1 {
+            t.rotation = Quat::from_rotation_y(dir.x.atan2(dir.y));
+        }
+    }
+    for mut t in &mut pile {
+        t.scale = Vec3::new(1.2, 0.5, 1.0) * (0.2 + 1.2 * progress);
+    }
+
+    if done && !rescue.is_over() {
+        rescue.record.good_stroke_ratio = Some(ratio);
+        rescue.record.rescued = true;
+        rescue.finishing = Some(3.0);
+        let minutes = rescue.game_minutes;
+        let survival = rescue.survival();
+        rescue.say(format!(
+            "Victim uncovered after {}! Estimated survival {:.0}%.",
+            format_minutes(minutes),
+            survival * 100.0
+        ));
+        // Show the victim in the hole.
+        let body = rescue.scenario.body;
+        commands.spawn((
+            Mesh3d(assets.victim.clone()),
+            MeshMaterial3d(assets.victim_mat.clone()),
+            Transform::from_translation(surface(body.center) + Vec3::Y * 0.1).with_rotation(
+                Quat::from_rotation_y(body.along.x.atan2(body.along.y)) * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+            ),
+            DespawnOnExit(AppState::Playing),
+        ));
+    }
+}
+
+fn update_finish(time: Res<Time>, mut rescue: ResMut<Rescue>, mut next: ResMut<NextState<AppState>>) {
+    if let Some(t) = &mut rescue.finishing {
+        *t -= time.delta_secs();
+        if *t <= 0.0 {
+            next.set(AppState::Debrief);
+        }
+    }
+}
+
+/// "mm:ss" for a duration in game minutes.
+pub fn format_minutes(minutes: f32) -> String {
+    let total = (minutes * 60.0).round() as u32;
+    format!("{:02}:{:02}", total / 60, total % 60)
+}

@@ -1,0 +1,129 @@
+//! Development helper (native builds only): with `SNOW_RESCUE_TOUR=<dir>`, plays through a
+//! scenario automatically and saves a screenshot of each step, then exits.
+
+use bevy::{
+    prelude::*,
+    render::view::screenshot::{Screenshot, save_to_disk},
+};
+
+use super::{
+    AppState,
+    input::{Action, Actions},
+    player::Player,
+    rescue::{Rescue, Seed},
+};
+use crate::sim::terrain;
+
+#[derive(Resource)]
+struct Tour {
+    dir: String,
+    step: usize,
+    timer: f32,
+}
+
+pub fn plugin(app: &mut App) {
+    if let Ok(dir) = std::env::var("SNOW_RESCUE_TOUR") {
+        std::fs::create_dir_all(&dir).ok();
+        app.insert_resource(Tour { dir, step: 0, timer: 3.0 })
+            .add_systems(Update, tour);
+    }
+}
+
+fn place(player: &mut (Mut<Player>, Mut<Transform>), at: Vec2, look_at: Vec2) {
+    let d = look_at - at;
+    player.0.yaw = d.x.atan2(d.y);
+    player.1.translation = Vec3::new(at.x, terrain::height(at.x, at.y), at.y);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tour(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut tour: ResMut<Tour>,
+    mut seed: ResMut<Seed>,
+    mut next: ResMut<NextState<AppState>>,
+    mut actions: ResMut<Actions>,
+    rescue: Option<ResMut<Rescue>>,
+    mut player: Query<(&mut Player, &mut Transform)>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    tour.timer -= time.delta_secs();
+    if tour.timer > 0.0 {
+        return;
+    }
+    tour.timer = 1.5;
+    let shot = |commands: &mut Commands, name: &str, dir: &str| {
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("{dir}/{name}.png")));
+    };
+    let dir = tour.dir.clone();
+    let victim = rescue.as_ref().map(|r| r.scenario.body.center).unwrap_or_default();
+    let mut p = player.single_mut().ok();
+    match tour.step {
+        0 => shot(&mut commands, "01_title", &dir),
+        1 => {
+            seed.0 = 12345;
+            next.set(AppState::Playing);
+        }
+        2 => shot(&mut commands, "02_start", &dir),
+        3 => actions.0.push(Action::Transceiver),
+        4 => shot(&mut commands, "03_signal_search", &dir),
+        5 => {
+            if let Some(p) = &mut p {
+                // 18 m away, looking slightly to the side of the victim.
+                place(p, victim + Vec2::new(14.0, -11.0), victim + Vec2::new(4.0, 0.0));
+            }
+        }
+        6 => shot(&mut commands, "04_coarse_search", &dir),
+        7 => {
+            if let Some(p) = &mut p {
+                place(p, victim + Vec2::new(0.4, -1.2), victim);
+            }
+        }
+        8 => shot(&mut commands, "05_fine_search", &dir),
+        9 => {
+            if let Some(p) = &mut p {
+                place(p, victim - Vec2::new(0.0, 0.3), victim);
+            }
+            actions.0.push(Action::Mark);
+        }
+        10 => actions.0.push(Action::Probe),
+        11 => {
+            actions.0.push(Action::ProbeAt(victim + Vec2::new(0.25, 0.75)));
+        }
+        12 => actions.0.push(Action::ProbeAt(victim)),
+        13 => shot(&mut commands, "06_probing", &dir),
+        14 => {
+            actions.0.push(Action::Shovel);
+            if let Some(p) = &mut p {
+                let depth = rescue.as_ref().map(|r| r.scenario.body.depth).unwrap_or(1.0);
+                place(p, victim + Vec2::new(0.0, 1.5 * depth), victim);
+            }
+        }
+        15 => shot(&mut commands, "07_shovel", &dir),
+        16 => actions.0.push(Action::Dig),
+        17 => {
+            actions.0.push(Action::Dig);
+            if let Some(mut r) = rescue
+                && let Some(d) = &mut r.dig
+            {
+                d.work = d.needed * 0.5;
+            }
+        }
+        18 => shot(&mut commands, "08_digging", &dir),
+        19 => {
+            if let Some(mut r) = rescue
+                && let Some(d) = &mut r.dig
+            {
+                d.work = d.needed;
+            }
+        }
+        20 => shot(&mut commands, "09_uncovered", &dir),
+        21 | 22 | 23 => {}
+        24 => shot(&mut commands, "10_debrief", &dir),
+        26 => {
+            exit.write(AppExit::Success);
+        }
+        _ => {}
+    }
+    tour.step += 1;
+}

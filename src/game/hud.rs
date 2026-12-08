@@ -1,0 +1,500 @@
+//! In-game HUD: clock and survival, hints, transceiver screen, tool buttons, digging
+//! mini-game and the touch joystick.
+
+use bevy::prelude::*;
+
+use super::{
+    AppState,
+    input::{Action, Joystick, JOYSTICK_RADIUS},
+    rescue::{Rescue, Tool, format_minutes},
+    ui::*,
+};
+use crate::sim::{analysis::Phase, dig};
+
+pub fn plugin(app: &mut App) {
+    app.add_systems(OnEnter(AppState::Playing), spawn_hud.after(super::rescue::setup))
+        .add_systems(
+            Update,
+            (update_status, update_hint, update_transceiver_screen, update_tools, update_dig_panel, update_joystick)
+                .after(super::rescue::Systems)
+                .run_if(in_state(AppState::Playing)),
+        );
+}
+
+#[derive(Component)]
+struct ClockText;
+#[derive(Component)]
+struct SurvivalText;
+#[derive(Component)]
+struct SurvivalFill;
+#[derive(Component)]
+struct PhaseText;
+#[derive(Component)]
+struct HintText;
+#[derive(Component)]
+struct MessageBox;
+#[derive(Component)]
+struct MessageText;
+#[derive(Component)]
+struct TransceiverScreen;
+#[derive(Component)]
+struct ModeText;
+#[derive(Component)]
+struct DistanceText;
+#[derive(Component)]
+struct Arrow;
+#[derive(Component)]
+struct Pulse;
+#[derive(Component)]
+struct ToolButton(Tool);
+#[derive(Component)]
+struct MarkButton;
+#[derive(Component)]
+struct DigButton;
+#[derive(Component)]
+struct DigPanel;
+#[derive(Component)]
+struct DigProgress;
+#[derive(Component)]
+struct DigCursor;
+#[derive(Component)]
+struct DigFeedback;
+#[derive(Component)]
+struct JoystickBase;
+#[derive(Component)]
+struct JoystickKnob;
+
+const SCREEN_GREEN: Color = Color::srgb(0.78, 0.86, 0.70);
+
+fn full_screen() -> impl Bundle {
+    (
+        Node { width: percent(100), height: percent(100), position_type: PositionType::Absolute, ..default() },
+        Pickable::IGNORE,
+        DespawnOnExit(AppState::Playing),
+    )
+}
+
+fn spawn_hud(mut commands: Commands) {
+    commands.spawn(full_screen()).with_children(|root| {
+        // Top left: clock and survival.
+        root.spawn(panel(Node {
+            position_type: PositionType::Absolute,
+            left: px(12),
+            top: px(12),
+            width: px(230),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(4),
+            ..default()
+        }))
+        .with_children(|p| {
+            p.spawn(text("Time since avalanche", 12.0, MUTED));
+            p.spawn((text("00:00", 30.0, TEXT), ClockText));
+            p.spawn((text("Survival chance 93%", 14.0, TEXT), SurvivalText));
+            p.spawn((
+                Node { width: percent(100), height: px(8), border_radius: BorderRadius::all(px(4)), ..default() },
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.15)),
+                Pickable::IGNORE,
+            ))
+            .with_child((
+                Node { width: percent(93), height: percent(100), border_radius: BorderRadius::all(px(4)), ..default() },
+                BackgroundColor(GOOD),
+                Pickable::IGNORE,
+                SurvivalFill,
+            ));
+            p.spawn((text("", 13.0, ACCENT), PhaseText));
+        });
+
+        // Top centre: hint and messages.
+        root.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(260),
+                right: px(180),
+                top: px(12),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: px(8),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|c| {
+            c.spawn(panel(Node { max_width: px(620), ..default() }))
+                .with_child((text("", 16.0, TEXT), HintText));
+            c.spawn((
+                panel(Node { max_width: px(620), ..default() }),
+                BackgroundColor(Color::srgba(0.95, 0.5, 0.12, 0.92)),
+                MessageBox,
+            ))
+            .with_child((text("", 16.0, INK), MessageText));
+        });
+
+        // Right: tool buttons.
+        root.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                right: px(12),
+                top: px(12),
+                bottom: px(12),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
+                row_gap: px(10),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|c| {
+            spawn_action_button(c, "TRANSCEIVER", "1", Action::Transceiver, ToolButton(Tool::Transceiver));
+            spawn_action_button(c, "PROBE", "2", Action::Probe, ToolButton(Tool::Probe));
+            spawn_action_button(c, "SHOVEL", "3", Action::Shovel, ToolButton(Tool::Shovel));
+            spawn_action_button(c, "MARK", "M", Action::Mark, MarkButton);
+            spawn_action_button(c, "DIG", "Space", Action::Dig, DigButton);
+        });
+
+        // Bottom centre: transceiver screen.
+        root.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: px(12),
+                left: percent(50),
+                width: px(220),
+                margin: UiRect::left(px(-110)),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                padding: UiRect::all(px(10)),
+                row_gap: px(4),
+                border: UiRect::all(px(6)),
+                border_radius: BorderRadius::all(px(18)),
+                ..default()
+            },
+            BackgroundColor(SCREEN_GREEN),
+            BorderColor::all(Color::srgb(0.95, 0.45, 0.1)),
+            Pickable::IGNORE,
+            TransceiverScreen,
+        ))
+        .with_children(|s| {
+            s.spawn((
+                Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, ..default() },
+                Pickable::IGNORE,
+            ))
+            .with_children(|row| {
+                row.spawn((text("SEND", 14.0, INK), ModeText));
+                row.spawn((
+                    Node { width: px(12), height: px(12), border_radius: BorderRadius::all(px(6)), ..default() },
+                    BackgroundColor(INK),
+                    Pickable::IGNORE,
+                    Pulse,
+                ));
+            });
+            // Arrow: a shaft and a diamond head, rotated as a whole.
+            s.spawn((Node { width: px(80), height: px(80), ..default() }, Pickable::IGNORE, Arrow))
+                .with_children(|a| {
+                    a.spawn((
+                        Node { position_type: PositionType::Absolute, left: px(35), top: px(28), width: px(10), height: px(46), ..default() },
+                        BackgroundColor(INK),
+                        Pickable::IGNORE,
+                    ));
+                    a.spawn((
+                        Node { position_type: PositionType::Absolute, left: px(22), top: px(6), width: px(36), height: px(36), ..default() },
+                        UiTransform::from_rotation(Rot2::degrees(45.0)),
+                        BackgroundColor(INK),
+                        Pickable::IGNORE,
+                    ));
+                });
+            s.spawn((text("--", 34.0, INK), DistanceText));
+        });
+
+        // Digging mini-game.
+        root.spawn((
+            panel(Node {
+                position_type: PositionType::Absolute,
+                bottom: px(200),
+                left: percent(50),
+                width: px(340),
+                margin: UiRect::left(px(-170)),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(6),
+                ..default()
+            }),
+            DigPanel,
+        ))
+        .with_children(|p| {
+            p.spawn(text("Snow moved", 12.0, MUTED));
+            p.spawn((
+                Node { width: percent(100), height: px(12), border_radius: BorderRadius::all(px(6)), ..default() },
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.15)),
+                Pickable::IGNORE,
+            ))
+            .with_child((
+                Node { width: percent(0), height: percent(100), border_radius: BorderRadius::all(px(6)), ..default() },
+                BackgroundColor(Color::srgb(0.55, 0.75, 1.0)),
+                Pickable::IGNORE,
+                DigProgress,
+            ));
+            p.spawn(text("Rhythm: press DIG in the green zone", 12.0, MUTED));
+            let zone = dig::rhythm::GOOD_HALF_WIDTH * 100.0;
+            p.spawn((
+                Node { width: percent(100), height: px(26), border_radius: BorderRadius::all(px(6)), ..default() },
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.12)),
+                Pickable::IGNORE,
+            ))
+            .with_children(|bar| {
+                bar.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: percent(50.0 - zone),
+                        width: percent(2.0 * zone),
+                        height: percent(100),
+                        ..default()
+                    },
+                    BackgroundColor(GOOD.with_alpha(0.7)),
+                    Pickable::IGNORE,
+                ));
+                bar.spawn((
+                    Node { position_type: PositionType::Absolute, left: percent(0), width: px(6), height: percent(100), ..default() },
+                    BackgroundColor(TEXT),
+                    Pickable::IGNORE,
+                    DigCursor,
+                ));
+            });
+            p.spawn((text("", 16.0, TEXT), DigFeedback));
+        });
+
+        // Touch joystick.
+        root.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: px(2.0 * JOYSTICK_RADIUS),
+                height: px(2.0 * JOYSTICK_RADIUS),
+                border: UiRect::all(px(3)),
+                border_radius: BorderRadius::all(px(JOYSTICK_RADIUS)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.15)),
+            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.6)),
+            Pickable::IGNORE,
+            JoystickBase,
+        ));
+        root.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: px(50),
+                height: px(50),
+                border_radius: BorderRadius::all(px(25)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.7)),
+            Pickable::IGNORE,
+            JoystickKnob,
+        ));
+    });
+}
+
+fn update_status(
+    rescue: Res<Rescue>,
+    mut texts: ParamSet<(
+        Single<&mut Text, With<ClockText>>,
+        Single<&mut Text, With<SurvivalText>>,
+        Single<&mut Text, With<PhaseText>>,
+        Single<&mut Text, With<MessageText>>,
+    )>,
+    mut fill: Single<(&mut Node, &mut BackgroundColor), With<SurvivalFill>>,
+    mut message_box: Single<&mut Node, (With<MessageBox>, Without<SurvivalFill>)>,
+) {
+    let survival = rescue.survival();
+    texts.p0().0 = format_minutes(rescue.game_minutes);
+    texts.p1().0 = format!("Survival chance {:.0}%", survival * 100.0);
+    texts.p2().0 = format!("Phase: {}", rescue.phase.label());
+    fill.0.width = percent(survival * 100.0);
+    fill.1.0 = if survival > 0.8 {
+        GOOD
+    } else if survival > 0.5 {
+        ACCENT
+    } else {
+        BAD
+    };
+    match &rescue.message {
+        Some((m, _)) => {
+            texts.p3().0 = m.clone();
+            message_box.display = Display::Flex;
+        }
+        None => message_box.display = Display::None,
+    }
+}
+
+fn hint(rescue: &Rescue) -> String {
+    let depth = rescue.scenario.body.depth;
+    if !rescue.searching {
+        return "Your friend has been buried! First check that no more snow can come down, then switch \
+                your transceiver to SEARCH: press 1 or tap TRANSCEIVER."
+            .into();
+    }
+    if rescue.dig.is_some() {
+        return "Press DIG when the cursor is in the green zone. Move the snow aside, don't lift it out.".into();
+    }
+    match rescue.tool {
+        Tool::Probe if rescue.probe_hit.is_some() => "Probe hit! Leave it in place and take the SHOVEL (3).".into(),
+        Tool::Probe => "Probe at right angles to the slope, in a spiral from the centre outwards, 25 cm apart: \
+                        click or tap the dots. Back to the transceiver: 1."
+            .into(),
+        Tool::Shovel => format!(
+            "Burial depth {depth:.1} m: start digging about {:.1} m downhill of the probe (1.5 × depth). \
+             Walk there, then press DIG.",
+            dig::ideal_start_distance(depth)
+        ),
+        Tool::Transceiver if rescue.probe_hit.is_some() => "Take the SHOVEL (3) and dig.".into(),
+        Tool::Transceiver => match rescue.phase {
+            Phase::Start | Phase::SignalSearch => "No signal yet. Walk across the debris in strips about 40 m apart until \
+                 a reading appears. Turn with A/D, walk with W/S (or the joystick)."
+                .into(),
+            Phase::CoarseSearch => "Signal! Turn until the arrow points up and follow it. It follows a curved \
+                 flux line, not a straight line."
+                .into(),
+            _ if rescue.marker.is_some() => "Marker placed. Take the PROBE (2) and probe around it.".into(),
+            _ => "Under 3 m: slow down (hold Shift, or push the joystick gently) to keep the transceiver low. \
+                  Find the lowest reading, then place a MARKER (M)."
+                .into(),
+        },
+    }
+}
+
+fn update_hint(rescue: Res<Rescue>, mut hint_text: Single<&mut Text, With<HintText>>) {
+    let h = hint(&rescue);
+    if hint_text.0 != h {
+        hint_text.0 = h;
+    }
+}
+
+fn update_transceiver_screen(
+    time: Res<Time>,
+    rescue: Res<Rescue>,
+    player: Single<&super::player::Player>,
+    mut screen: Single<&mut Node, With<TransceiverScreen>>,
+    mut texts: ParamSet<(Single<&mut Text, With<ModeText>>, Single<&mut Text, With<DistanceText>>)>,
+    arrow: Single<(&mut UiTransform, &mut Visibility), With<Arrow>>,
+    mut pulse: Single<&mut BackgroundColor, With<Pulse>>,
+    mut beep: Local<f32>,
+) {
+    screen.display = if rescue.tool == Tool::Transceiver && rescue.dig.is_none() { Display::Flex } else { Display::None };
+    let (mut arrow_transform, mut arrow_visibility) = arrow.into_inner();
+    *arrow_visibility = Visibility::Hidden;
+    pulse.0 = INK.with_alpha(0.1);
+
+    if !rescue.searching {
+        texts.p0().0 = "SEND".into();
+        texts.p1().0 = "SEND".into();
+        return;
+    }
+    let Some(reading) = rescue.reading else {
+        texts.p0().0 = "SEARCH".into();
+        texts.p1().0 = "--".into();
+        return;
+    };
+    texts.p0().0 = if reading.direction.is_some() { "SEARCH".into() } else { "FINE".into() };
+    texts.p1().0 = if reading.distance >= 10.0 {
+        format!("{:.0} m", reading.distance)
+    } else {
+        format!("{:.1} m", reading.distance)
+    };
+    if let Some(dir) = reading.direction {
+        // Angle from the player's facing to the flux direction; positive = to the right.
+        let f = player.facing();
+        let angle = (f.x * dir.y - f.y * dir.x).atan2(f.dot(dir));
+        arrow_transform.rotation = Rot2::radians(angle);
+        *arrow_visibility = Visibility::Inherited;
+    }
+    // Visual "beep": faster when closer.
+    let period = (reading.distance / 12.0).clamp(0.15, 1.2);
+    *beep += time.delta_secs();
+    if *beep > period {
+        *beep = 0.0;
+    }
+    if *beep < 0.08 {
+        pulse.0 = Color::srgb(0.85, 0.1, 0.1);
+    }
+}
+
+fn update_tools(
+    rescue: Res<Rescue>,
+    mut tools: Query<(&ToolButton, &mut BackgroundColor, &mut Node)>,
+    mut mark: Single<&mut Node, (With<MarkButton>, Without<ToolButton>)>,
+    dig_button: Single<(&mut Node, &Children), (With<DigButton>, Without<ToolButton>, Without<MarkButton>)>,
+    mut texts: Query<&mut Text>,
+) {
+    for (tool, mut color, mut node) in &mut tools {
+        color.0 = if tool.0 == rescue.tool { BUTTON_ACTIVE } else { BUTTON };
+        // Shovel only once the victim has been located with the probe.
+        if tool.0 == Tool::Shovel {
+            node.display = if rescue.probe_hit.is_some() { Display::Flex } else { Display::None };
+        }
+    }
+    mark.display = if rescue.searching && rescue.tool == Tool::Transceiver { Display::Flex } else { Display::None };
+    let (mut node, children) = dig_button.into_inner();
+    node.display = if rescue.tool == Tool::Shovel { Display::Flex } else { Display::None };
+    if let Some(&label) = children.first()
+        && let Ok(mut text) = texts.get_mut(label)
+    {
+        let want = if rescue.dig.is_some() { "DIG" } else { "DIG HERE" };
+        if text.0 != want {
+            text.0 = want.into();
+        }
+    }
+}
+
+fn update_dig_panel(
+    rescue: Res<Rescue>,
+    mut panel: Single<&mut Node, With<DigPanel>>,
+    mut progress: Single<&mut Node, (With<DigProgress>, Without<DigPanel>)>,
+    mut cursor: Single<&mut Node, (With<DigCursor>, Without<DigPanel>, Without<DigProgress>)>,
+    feedback: Single<(&mut Text, &mut TextColor), With<DigFeedback>>,
+) {
+    let Some(d) = &rescue.dig else {
+        panel.display = Display::None;
+        return;
+    };
+    panel.display = Display::Flex;
+    progress.width = percent(d.progress() * 100.0);
+    cursor.left = percent(dig::rhythm::cursor(d.elapsed) * 100.0 - 1.0);
+    let (mut text, mut color) = feedback.into_inner();
+    match d.last_stroke {
+        Some((true, age)) if age < 0.5 => {
+            text.0 = "Good stroke!".into();
+            color.0 = GOOD;
+        }
+        Some((false, age)) if age < 0.5 => {
+            text.0 = "Off rhythm".into();
+            color.0 = BAD;
+        }
+        _ => text.0.clear(),
+    }
+}
+
+fn update_joystick(
+    joystick: Res<Joystick>,
+    mut base: Single<(&mut Node, &mut Visibility), With<JoystickBase>>,
+    mut knob: Single<(&mut Node, &mut Visibility), (With<JoystickKnob>, Without<JoystickBase>)>,
+    window: Single<&Window, With<bevy::window::PrimaryWindow>>,
+) {
+    if !joystick.touch_device {
+        *base.1 = Visibility::Hidden;
+        *knob.1 = Visibility::Hidden;
+        return;
+    }
+    *base.1 = Visibility::Inherited;
+    *knob.1 = Visibility::Inherited;
+    // Resting position bottom left; follows the finger when active.
+    let (origin, current) = match joystick.touch {
+        Some(_) => {
+            let delta = (joystick.current - joystick.origin).clamp_length_max(JOYSTICK_RADIUS);
+            (joystick.origin, joystick.origin + delta)
+        }
+        None => {
+            let rest = Vec2::new(40.0 + JOYSTICK_RADIUS, window.height() - 40.0 - JOYSTICK_RADIUS);
+            (rest, rest)
+        }
+    };
+    base.0.left = px(origin.x - JOYSTICK_RADIUS);
+    base.0.top = px(origin.y - JOYSTICK_RADIUS);
+    knob.0.left = px(current.x - 25.0);
+    knob.0.top = px(current.y - 25.0);
+}
