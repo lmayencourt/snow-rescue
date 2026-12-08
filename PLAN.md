@@ -38,9 +38,17 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 - [ ] Probe spacing (25 cm) and dig start (1.5 × depth): not on Wikipedia; check White Risk / Suva
 
 ## M4 — Web build
-- [ ] `wasm32-unknown-unknown` build compiles (`cargo build --target wasm32-unknown-unknown`)
-- [ ] `trunk build --release` works if trunk is installed; note wasm size
-- [ ] README up to date
+- [x] `wasm32-unknown-unknown` release build compiles, with Bevy's `webgl2` and `web`
+      features enabled for the web target only
+- [ ] `trunk build --release`: trunk is not installed locally; the GitHub Pages workflow runs
+      it. Raw wasm before wasm-bindgen / `wasm-opt -Oz` is 44 MB (10 MB gzipped): check the
+      deployed size after the first CI run and trim Bevy features if it is too big for phones
+- [x] README up to date (software-rendering fallback, `-j 2`)
+
+## Status
+MVP feature list (design.md §10) is implemented and played through end to end with the dev
+tour. Not yet done: a real playtest with keyboard and touch (time scale, rhythm difficulty), and
+a check of the deployed web build on a phone.
 
 ## Later (not MVP)
 Audio, AI companions, multiple victims, difficulty variables, tutorials, random mode, art pass.

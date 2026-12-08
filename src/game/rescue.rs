@@ -355,9 +355,8 @@ fn handle_actions(
                 match hit {
                     Some(depth) if rescue.probe_hit.is_none() => {
                         rescue.probe_hit = Some(at);
-                        rescue.say(format!(
-                            "Probe hit at {depth:.1} m! Leave the probe in and take the shovel (3)."
-                        ));
+                        // The hint above already says what to do next.
+                        rescue.say(format!("Probe hit at {depth:.1} m!"));
                     }
                     Some(depth) => rescue.say(format!("Hit again at {depth:.1} m.")),
                     None => rescue.say("Nothing. Keep probing in a spiral, 25 cm apart."),

@@ -8,10 +8,9 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
 
-# Native only: also compile the OpenGL ES backend, for machines whose Vulkan driver fails
-# (e.g. virtual machines). Select it with `WGPU_BACKEND=gl cargo run`.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-bevy_render = { version = "0.20.1", features = ["gles"] }
+# Web: WebGL2 backend (design.md §9), widest browser and phone support.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "web", "webgl2"] }
 
 # Faster dev builds: optimise dependencies, keep our own code quick to compile.
 [profile.dev]

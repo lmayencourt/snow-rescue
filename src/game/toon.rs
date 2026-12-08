@@ -117,8 +117,9 @@ mod tests {
         let white = Color::WHITE;
         let lit = shade(white, sun());
         let dark = shade(white, -sun());
+        // A normal at a grazing angle to the sun (light = 0.25) is in the half-shade band.
         let side = sun().cross(Vec3::Y).normalize();
-        let half = shade(white, side);
+        let half = shade(white, 0.25 * sun() + (1.0f32 - 0.25 * 0.25).sqrt() * side);
         assert_eq!(lit, [1.0, 1.0, 1.0, 1.0]);
         // Shade is darker and bluer than it is red.
         assert!(dark[0] < 0.6 && dark[2] > dark[0]);
