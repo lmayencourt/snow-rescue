@@ -10,9 +10,9 @@ use super::{
     AppState,
     input::{Action, Actions},
     player::Player,
-    rescue::{Rescue, Seed},
+    rescue::{Level, Rescue, Seed},
 };
-use crate::sim::terrain;
+use crate::sim::{scenario::Difficulty, terrain};
 
 #[derive(Resource)]
 struct Tour {
@@ -41,6 +41,7 @@ fn tour(
     time: Res<Time>,
     mut tour: ResMut<Tour>,
     mut seed: ResMut<Seed>,
+    mut level: ResMut<Level>,
     mut next: ResMut<NextState<AppState>>,
     mut actions: ResMut<Actions>,
     rescue: Option<ResMut<Rescue>>,
@@ -62,6 +63,12 @@ fn tour(
         0 => shot(&mut commands, "01_title", &dir),
         1 => {
             seed.0 = 12345;
+            // Hard shows the most snow blocks; SNOW_RESCUE_DIFFICULTY=easy|normal picks another.
+            level.0 = match std::env::var("SNOW_RESCUE_DIFFICULTY").as_deref() {
+                Ok("easy") => Difficulty::Easy,
+                Ok("normal") => Difficulty::Normal,
+                _ => Difficulty::Hard,
+            };
             next.set(AppState::Playing);
         }
         2 => shot(&mut commands, "02_start", &dir),
@@ -118,7 +125,7 @@ fn tour(
             }
         }
         20 => shot(&mut commands, "09_uncovered", &dir),
-        21 | 22 | 23 => {}
+        21..=23 => {}
         24 => shot(&mut commands, "10_debrief", &dir),
         26 => {
             exit.write(AppExit::Success);

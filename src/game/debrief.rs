@@ -16,6 +16,7 @@ use crate::sim::{analysis::Phase, survival, terrain};
 const FLUX: Color = Color::srgb(0.45, 0.65, 1.0);
 const PATH: Color = Color::srgb(1.0, 0.5, 0.1);
 const MARKER: Color = Color::srgb(1.0, 0.85, 0.1);
+const BLOCK: Color = Color::srgb(0.55, 0.6, 0.75);
 const VICTIM: Color = Color::srgb(0.9, 0.1, 0.2);
 const DIG: Color = Color::srgb(0.45, 0.25, 0.75);
 
@@ -88,6 +89,10 @@ fn draw_map(mut gizmos: Gizmos, rescue: Res<Rescue>, lines: Res<FluxLines>) {
     gizmos.linestrip([c + a + b, c + a - b, c - a - b, c - a + b, c + a + b].map(on_surface), VICTIM);
     flat_circle(&mut gizmos, c, 1.5, VICTIM);
 
+    for block in &rescue.scenario.blocks {
+        let c = block.corners();
+        gizmos.linestrip([c[0], c[1], c[2], c[3], c[0]].map(on_surface), BLOCK);
+    }
     if let Some(m) = rescue.marker {
         flat_circle(&mut gizmos, m, 0.8, MARKER);
     }
@@ -160,7 +165,11 @@ fn spawn_panel(mut commands: Commands, rescue: Res<Rescue>) {
         .with_children(|p| {
             p.spawn(text(title, 28.0, title_color));
             p.spawn(text(summary, 15.0, TEXT));
-            p.spawn(text(format!("Burial depth: {:.1} m", record.depth), 14.0, MUTED));
+            p.spawn(text(
+                format!("Difficulty: {}. Burial depth: {:.1} m", rescue.scenario.difficulty.label(), record.depth),
+                14.0,
+                MUTED,
+            ));
 
             // Time per phase.
             p.spawn(text("Time per phase (game minutes)", 15.0, ACCENT));
@@ -193,6 +202,7 @@ fn spawn_panel(mut commands: Commands, rescue: Res<Rescue>) {
                     legend(row, MARKER, "Marker");
                     legend(row, GOOD, "Start / probe hit");
                     legend(row, DIG, "Dig start");
+                    legend(row, BLOCK, "Snow blocks");
                 });
 
             p.spawn(text(

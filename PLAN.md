@@ -56,5 +56,14 @@ MVP feature list (design.md §10) is implemented and played through end to end w
 tour. Not yet done: a real playtest with keyboard and touch (time scale, rhythm difficulty), and
 a check of the deployed web build on a phone.
 
+## M5 — Difficulty and obstacles (design.md §5)
+- [x] Easy / Normal / Hard on the title screen (buttons or 1/2/3; Enter repeats the last
+      choice). Each sets burial depth, how far down the victim is, number and size of snow blocks,
+      debris speed (Hard 0.8×) and clock speed (5 / 6 / 7.5 game s per real s)
+- [x] Snow blocks on the debris (`src/sim/blocks.rs`): rotated boxes, kept 6 m clear of the victim
+      and the start; the rescuer collides and slides along them; drawn on the debrief map
+- [ ] Playtest the three levels and tune the numbers
+- [ ] Hard with 2 victims (needs the rescue state to hold several victims and marks)
+
 ## Later (not MVP)
 Audio, AI companions, multiple victims, difficulty variables, tutorials, random mode, art pass.

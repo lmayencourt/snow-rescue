@@ -16,7 +16,7 @@ use super::{
     rescue::{Rescue, Tool},
     toon::{self, ToonMaterials},
 };
-use crate::sim::terrain;
+use crate::sim::{blocks, terrain};
 
 #[derive(Component, Debug)]
 pub struct Player {
@@ -72,6 +72,8 @@ const WALK_SPEED: f32 = 3.6;
 const DEBRIS_SPEED: f32 = 2.7;
 const SLOW_SPEED: f32 = 0.8;
 const TURN_SPEED: f32 = 2.8;
+/// Radius of the rescuer's footprint, for collisions with snow blocks.
+const BODY_RADIUS: f32 = 0.35;
 
 /// Height of the hip joints above the feet when standing.
 const PELVIS_Y: f32 = 0.89;
@@ -210,13 +212,15 @@ pub fn move_player(
         let speed = if controls.slow {
             SLOW_SPEED
         } else if terrain::in_debris(pos.x, pos.y) {
-            DEBRIS_SPEED
+            DEBRIS_SPEED * rescue.scenario.difficulty.debris_speed()
         } else {
             WALK_SPEED
         };
         pos += player.facing() * controls.axis.y * speed * dt;
         pos.x = pos.x.clamp(terrain::TERRAIN_MIN_X + 5.0, terrain::TERRAIN_MAX_X - 5.0);
         pos.y = pos.y.clamp(terrain::TERRAIN_MIN_Z + 5.0, terrain::TERRAIN_MAX_Z - 5.0);
+        // Walk around the snow blocks, sliding along their sides.
+        pos = blocks::resolve(&rescue.scenario.blocks, pos, BODY_RADIUS);
         transform.translation = Vec3::new(pos.x, terrain::height(pos.x, pos.y), pos.y);
         if dt > 0.0 {
             // Actual motion, so the legs stop when blocked at the edge of the terrain.

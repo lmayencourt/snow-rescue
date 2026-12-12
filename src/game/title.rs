@@ -2,7 +2,12 @@
 
 use bevy::prelude::*;
 
-use super::{AppState, rescue::Seed, ui::*};
+use super::{
+    AppState,
+    rescue::{Level, Seed},
+    ui::*,
+};
+use crate::sim::scenario::Difficulty;
 
 pub fn plugin(app: &mut App) {
     app.add_systems(OnEnter(AppState::Title), spawn_title)
@@ -15,18 +20,27 @@ pub fn start_game(time: &Time, seed: &mut Seed, next: &mut NextState<AppState>) 
     next.set(AppState::Playing);
 }
 
+/// 1/2/3 start at that difficulty, Enter or Space at the last one chosen.
 fn start_with_keyboard(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     mut seed: ResMut<Seed>,
+    mut level: ResMut<Level>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    if keys.any_just_pressed([KeyCode::Enter, KeyCode::Space]) {
+    let keyed = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3]
+        .into_iter()
+        .zip(Difficulty::ALL)
+        .find(|(key, _)| keys.just_pressed(*key));
+    if let Some((_, difficulty)) = keyed {
+        level.0 = difficulty;
+    }
+    if keyed.is_some() || keys.any_just_pressed([KeyCode::Enter, KeyCode::Space]) {
         start_game(&time, &mut seed, &mut next);
     }
 }
 
-fn spawn_title(mut commands: Commands) {
+fn spawn_title(mut commands: Commands, level: Res<Level>) {
     commands
         .spawn((
             Node {
@@ -70,20 +84,29 @@ fn spawn_title(mut commands: Commands) {
                     13.0,
                     Color::srgb(1.0, 0.8, 0.6),
                 ));
-                p.spawn(Node { margin: UiRect::top(px(8)), ..default() })
-                    .insert(Pickable::IGNORE)
+                p.spawn(text("Choose a difficulty (1, 2, 3):", 15.0, ACCENT));
+                for (i, difficulty) in Difficulty::ALL.into_iter().enumerate() {
+                    p.spawn((
+                        Node { align_items: AlignItems::Center, column_gap: px(14), ..default() },
+                        Pickable::IGNORE,
+                    ))
                     .with_children(|row| {
                         spawn_button(
                             row,
-                            "START",
-                            |_: On<PointerPress>,
-                             time: Res<Time>,
-                             mut seed: ResMut<Seed>,
-                             mut next: ResMut<NextState<AppState>>| {
+                            difficulty.label(),
+                            move |_: On<PointerPress>,
+                                  time: Res<Time>,
+                                  mut seed: ResMut<Seed>,
+                                  mut level: ResMut<Level>,
+                                  mut next: ResMut<NextState<AppState>>| {
+                                level.0 = difficulty;
                                 start_game(&time, &mut seed, &mut next);
                             },
                         );
+                        let current = if difficulty == level.0 { "  (Enter)" } else { "" };
+                        row.spawn(text(format!("{}. {}{current}", i + 1, difficulty.description()), 13.0, MUTED));
                     });
+                }
             });
         });
 }

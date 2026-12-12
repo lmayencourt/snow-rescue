@@ -13,7 +13,7 @@ use crate::sim::{
     analysis::{Phase, RescueRecord},
     dig, probe,
     rng::Rng,
-    scenario::Scenario,
+    scenario::{Difficulty, Scenario},
     survival,
     terrain,
     transceiver::{Reading, Transmitter},
@@ -79,9 +79,9 @@ pub struct Rescue {
 }
 
 impl Rescue {
-    pub fn new(seed: u64) -> Self {
+    pub fn new(seed: u64, difficulty: Difficulty) -> Self {
         let mut rng = Rng::new(seed);
-        let scenario = Scenario::generate(&mut rng);
+        let scenario = Scenario::generate(&mut rng, difficulty);
         let depth = scenario.body.depth;
         Self {
             scenario,
@@ -146,6 +146,10 @@ pub struct Systems;
 #[derive(Resource, Default)]
 pub struct Seed(pub u64);
 
+/// Difficulty of the next scenario, chosen on the title screen.
+#[derive(Resource, Default)]
+pub struct Level(pub Difficulty);
+
 /// Shared meshes and materials for the objects placed during a rescue.
 #[derive(Resource)]
 pub struct RescueAssets {
@@ -179,8 +183,9 @@ struct SnowPile;
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Seed>()
+        .init_resource::<Level>()
         .add_systems(Startup, load_assets)
-        .add_systems(OnEnter(AppState::Playing), setup)
+        .add_systems(OnEnter(AppState::Playing), (setup, spawn_blocks.after(setup)))
         .add_systems(
             Update,
             (tick_clock, handle_actions, update_transceiver, update_dig, update_finish)
@@ -226,15 +231,56 @@ fn load_assets(
     });
 }
 
-pub fn setup(mut commands: Commands, seed: Res<Seed>) {
-    commands.insert_resource(Rescue::new(seed.0));
+pub fn setup(mut commands: Commands, seed: Res<Seed>, level: Res<Level>) {
+    commands.insert_resource(Rescue::new(seed.0, level.0));
+}
+
+/// The scenario's snow blocks: chunky boxes sunk into the debris, slightly tilted, some with a
+/// smaller chunk on top. Each has its own mesh, its shading baked for its orientation.
+fn spawn_blocks(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    rescue: Res<Rescue>,
+    toon: Res<ToonMaterials>,
+) {
+    // A touch bluer than the snow around, so the blocks stand out from above.
+    let snow = Color::srgb(0.80, 0.86, 0.99);
+    let mut rng = Rng::new(rescue.scenario.blocks.len() as u64 * 7919 + 17);
+    for block in &rescue.scenario.blocks {
+        // Sit on the lowest corner, a little sunk in.
+        let ground = block
+            .corners()
+            .iter()
+            .map(|c| terrain::height(c.x, c.y))
+            .fold(f32::MAX, f32::min);
+        let tilt = Quat::from_rotation_x(rng.range(-0.08, 0.08)) * Quat::from_rotation_z(rng.range(-0.08, 0.08));
+        let rotation = Quat::from_rotation_y(-block.yaw) * tilt;
+        let size = Vec3::new(block.half.x * 2.0, block.height + 0.3, block.half.y * 2.0);
+        let mesh = meshes.add(toon::mesh(Cuboid::from_size(size), snow, rotation));
+        let at = Vec3::new(block.center.x, ground + size.y / 2.0 - 0.3, block.center.y);
+        commands
+            .spawn((Transform::from_translation(at), Visibility::default(), DespawnOnExit(AppState::Playing)))
+            .with_children(|b| {
+                toon::spawn_outlined(b, mesh, &toon, Transform::from_rotation(rotation), 0.05);
+                if rng.next_f32() < 0.5 {
+                    let chunk = Vec3::new(size.x * rng.range(0.3, 0.5), size.y * 0.45, size.z * rng.range(0.4, 0.6));
+                    let turn = Quat::from_rotation_y(-block.yaw + rng.range(-0.5, 0.5));
+                    let local = Vec2::new(rng.range(-0.2, 0.2) * size.x, rng.range(-0.15, 0.15) * size.z);
+                    let offset = Vec2::from_angle(block.yaw).rotate(local);
+                    let mesh = meshes.add(toon::mesh(Cuboid::from_size(chunk), snow, turn));
+                    let t = Transform::from_xyz(offset.x, size.y / 2.0 + chunk.y / 2.0 - 0.1, offset.y)
+                        .with_rotation(turn);
+                    toon::spawn_outlined(b, mesh, &toon, t, 0.08);
+                }
+            });
+    }
 }
 
 fn tick_clock(time: Res<Time>, mut rescue: ResMut<Rescue>) {
     if rescue.is_over() {
         return;
     }
-    let minutes = time.delta_secs() * sim::TIME_SCALE / 60.0;
+    let minutes = time.delta_secs() * rescue.scenario.difficulty.time_scale() / 60.0;
     rescue.game_minutes += minutes;
     let phase = rescue.phase;
     rescue.record.phase_minutes[phase.index()] += minutes;

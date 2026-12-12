@@ -71,6 +71,8 @@ pub fn spawn_button<M>(
     parent
         .spawn((
             Node {
+                min_width: px(130),
+                flex_shrink: 0.0,
                 padding: UiRect::axes(px(22), px(12)),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,

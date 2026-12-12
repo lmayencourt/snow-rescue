@@ -1,38 +1,127 @@
-//! A rescue scenario: where the victim is buried.
+//! A rescue scenario: where the victim is buried, and the snow blocks on the debris.
 
 use bevy::math::{Vec2, Vec3};
 
-use super::{probe::Body, rng::Rng, terrain, transceiver::Transmitter};
+use super::{
+    blocks::{self, Block},
+    probe::Body,
+    rng::Rng,
+    terrain,
+    transceiver::Transmitter,
+};
+
+/// Difficulty levels (design doc §5), built from a few of the design variables: burial depth,
+/// how far down the debris the victim is, obstacles and roughness, and time pressure.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Difficulty {
+    Easy,
+    #[default]
+    Normal,
+    Hard,
+}
+
+impl Difficulty {
+    pub const ALL: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Difficulty::Easy => "EASY",
+            Difficulty::Normal => "NORMAL",
+            Difficulty::Hard => "HARD",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Difficulty::Easy => "Shallow burial close by, a few snow blocks, slower clock.",
+            Difficulty::Normal => "Burial up to 1.8 m anywhere below, snow blocks to walk around.",
+            Difficulty::Hard => "Deep burial far down, many big blocks, rough debris, faster clock.",
+        }
+    }
+
+    /// Burial depth range, metres (the probe is 2.4 m long).
+    fn depth(self) -> (f32, f32) {
+        match self {
+            Difficulty::Easy => (0.6, 1.0),
+            Difficulty::Normal => (0.8, 1.8),
+            Difficulty::Hard => (1.5, 2.2),
+        }
+    }
+
+    /// Range of distances down the debris (z) where the victim lies.
+    fn victim_z(self) -> (f32, f32) {
+        match self {
+            Difficulty::Easy => (25.0, 55.0),
+            Difficulty::Normal => (35.0, terrain::DEBRIS_MAX_Z - 10.0),
+            Difficulty::Hard => (60.0, terrain::DEBRIS_MAX_Z - 8.0),
+        }
+    }
+
+    /// Number of snow blocks and the largest half size of a block, metres.
+    fn blocks(self) -> (usize, f32) {
+        match self {
+            Difficulty::Easy => (6, 1.6),
+            Difficulty::Normal => (16, 2.2),
+            Difficulty::Hard => (30, 2.8),
+        }
+    }
+
+    /// Walking speed on the debris, relative to the normal debris speed.
+    pub fn debris_speed(self) -> f32 {
+        match self {
+            Difficulty::Easy => 1.0,
+            Difficulty::Normal => 1.0,
+            Difficulty::Hard => 0.8,
+        }
+    }
+
+    /// Game seconds that pass for every real second (6: 1 game minute = 10 real seconds).
+    /// Design doc §3: start values, to be tuned by playtesting.
+    pub fn time_scale(self) -> f32 {
+        match self {
+            Difficulty::Easy => 5.0,
+            Difficulty::Normal => 6.0,
+            Difficulty::Hard => 7.5,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Scenario {
+    pub difficulty: Difficulty,
     pub body: Body,
     pub transmitter: Transmitter,
     /// Where the rescuer starts (x, z), at the top of the debris.
     pub start: Vec2,
+    /// Blocks of snow on the debris, never on the victim or at the start.
+    pub blocks: Vec<Block>,
 }
 
+/// Free space around the victim (probing grid, dig hole downhill) and the start, metres.
+const BLOCK_CLEARANCE: f32 = 6.0;
+
 impl Scenario {
-    /// MVP scenario: one victim somewhere in the lower part of the debris, 0.8–1.8 m deep.
-    pub fn generate(rng: &mut Rng) -> Self {
+    /// One victim in the debris, placed and buried according to the difficulty.
+    pub fn generate(rng: &mut Rng, difficulty: Difficulty) -> Self {
+        let (z_min, z_max) = difficulty.victim_z();
         let center = Vec2::new(
             rng.range(terrain::DEBRIS_MIN_X + 8.0, terrain::DEBRIS_MAX_X - 8.0),
-            rng.range(35.0, terrain::DEBRIS_MAX_Z - 10.0),
+            rng.range(z_min, z_max),
         );
         let angle = rng.range(0.0, std::f32::consts::TAU);
         let along = Vec2::from_angle(angle);
-        let depth = rng.range(0.8, 1.8);
+        let (d_min, d_max) = difficulty.depth();
+        let depth = rng.range(d_min, d_max);
         let surface = terrain::height(center.x, center.y);
         // The transceiver is worn on the chest, ~15 cm below the top of the body.
         let position = Vec3::new(center.x, surface - depth - 0.15, center.y);
         // Antenna roughly along the body, slightly tilted.
         let tilt = rng.range(-0.3, 0.3);
         let axis = Vec3::new(along.x, tilt, along.y).normalize();
-        Self {
-            body: Body { center, along, depth },
-            transmitter: Transmitter { position, axis },
-            start: Vec2::new(rng.range(-10.0, 10.0), terrain::DEBRIS_MIN_Z - 3.0),
-        }
+        let start = Vec2::new(rng.range(-10.0, 10.0), terrain::DEBRIS_MIN_Z - 3.0);
+        let (count, max_half) = difficulty.blocks();
+        let blocks = blocks::scatter(rng, count, max_half, &[center, start], BLOCK_CLEARANCE);
+        Self { difficulty, body: Body { center, along, depth }, transmitter: Transmitter { position, axis }, start, blocks }
     }
 }
 
@@ -43,11 +132,30 @@ mod tests {
     #[test]
     fn victims_are_in_the_debris_and_within_probe_reach() {
         let mut rng = Rng::new(7);
-        for _ in 0..200 {
-            let s = Scenario::generate(&mut rng);
-            assert!(terrain::in_debris(s.body.center.x, s.body.center.y));
-            assert!(s.body.depth <= super::super::probe::PROBE_LENGTH);
-            assert!(!terrain::in_debris(s.start.x, s.start.y));
+        for difficulty in Difficulty::ALL {
+            for _ in 0..100 {
+                let s = Scenario::generate(&mut rng, difficulty);
+                assert!(terrain::in_debris(s.body.center.x, s.body.center.y));
+                assert!(s.body.depth <= super::super::probe::PROBE_LENGTH);
+                assert!(!terrain::in_debris(s.start.x, s.start.y));
+            }
         }
+    }
+
+    #[test]
+    fn harder_means_more_blocks_and_deeper_burials() {
+        let mut rng = Rng::new(11);
+        let average = |rng: &mut Rng, d: Difficulty| {
+            let runs: Vec<Scenario> = (0..50).map(|_| Scenario::generate(rng, d)).collect();
+            let blocks = runs.iter().map(|s| s.blocks.len()).sum::<usize>() as f32 / 50.0;
+            let depth = runs.iter().map(|s| s.body.depth).sum::<f32>() / 50.0;
+            (blocks, depth)
+        };
+        let (easy, normal, hard) =
+            (average(&mut rng, Difficulty::Easy), average(&mut rng, Difficulty::Normal), average(&mut rng, Difficulty::Hard));
+        assert!(easy.0 < normal.0 && normal.0 < hard.0, "{easy:?} {normal:?} {hard:?}");
+        assert!(easy.1 < normal.1 && normal.1 < hard.1);
+        // Nearly every block fits, even on Hard.
+        assert!(hard.0 > 27.0, "{hard:?}");
     }
 }
