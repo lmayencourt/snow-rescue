@@ -209,7 +209,8 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         root.spawn((
             panel(Node {
                 position_type: PositionType::Absolute,
-                bottom: px(200),
+                // Where the transceiver screen is, hidden while digging: keeps the hole visible.
+                bottom: px(12),
                 left: percent(50),
                 width: px(340),
                 margin: UiRect::left(px(-170)),

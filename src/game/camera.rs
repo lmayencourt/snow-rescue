@@ -1,5 +1,9 @@
-//! One camera, three framings: a scenic view for the title, a follow camera while playing,
-//! and a top-down map for the debrief.
+//! One camera, three framings: a scenic view for the title, a top-down follow camera while
+//! playing, and a top-down map for the debrief.
+//!
+//! While playing, the camera looks down from high above and slightly behind the rescuer and
+//! turns with them, so "up on the screen" is always "straight ahead": the transceiver arrow and
+//! the turn-then-walk controls read the same way.
 
 use bevy::{
     camera::ScalingMode,
@@ -97,9 +101,10 @@ fn follow_player(
     let (back, side, up, look_ahead) = match (rescue.tool, rescue.dig.is_some()) {
         // Nearly top-down view of the probing grid (the player is hidden meanwhile).
         (Tool::Probe, _) => (0.6, 0.0, 3.0, 0.3),
-        // From the side, so the player does not hide the hole.
-        (Tool::Shovel, true) => (1.5, 3.0, 3.6, 1.0),
-        _ => (6.5, 0.0, 3.4, 3.0),
+        // Over the shoulder, so the player does not hide the hole.
+        (Tool::Shovel, true) => (1.5, 2.0, 6.0, 1.0),
+        // Top-down, tilted about 60° so the figure still reads; more room ahead than behind.
+        _ => (5.0, 0.0, 11.0, 2.0),
     };
     let eye = p - forward * back + right * side + Vec3::Y * up;
     let eye = eye.max(Vec3::new(f32::MIN, terrain::height(eye.x, eye.z) + 1.0, f32::MIN));

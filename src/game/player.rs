@@ -68,10 +68,10 @@ enum Joint {
 #[derive(Component)]
 struct HeldTransceiver;
 
-const WALK_SPEED: f32 = 2.2;
-const DEBRIS_SPEED: f32 = 1.6;
-const SLOW_SPEED: f32 = 0.5;
-const TURN_SPEED: f32 = 2.0;
+const WALK_SPEED: f32 = 3.6;
+const DEBRIS_SPEED: f32 = 2.7;
+const SLOW_SPEED: f32 = 0.8;
+const TURN_SPEED: f32 = 2.8;
 
 /// Height of the hip joints above the feet when standing.
 const PELVIS_Y: f32 = 0.89;
@@ -254,9 +254,9 @@ fn animate_player(
     let stride = g.speed.abs() + g.turn.abs() * 0.35;
     let ease = 1.0 - (-10.0 * dt).exp();
     g.moving += ((stride / 0.3).min(1.0) - g.moving) * ease;
-    g.run += (((g.speed.abs() - 0.8) / 1.2).clamp(0.0, 1.0) - g.run) * ease;
+    g.run += (((g.speed.abs() - 1.0) / 1.8).clamp(0.0, 1.0) - g.run) * ease;
     g.crouch += (if slow { 1.0 } else { 0.0 } - g.crouch) * ease;
-    let step = mix(0.45, 0.8, g.run);
+    let step = mix(0.45, 1.05, g.run);
     let direction = if g.speed < -0.05 { -1.0 } else { 1.0 };
     g.phase = (g.phase + direction * stride * dt / step * PI).rem_euclid(TAU);
 

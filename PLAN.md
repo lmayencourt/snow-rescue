@@ -34,6 +34,9 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 - [x] Jointed rescuer figure, animated from speed (walk, run, crouch when slow, transceiver held)
 - [x] Marker is a small down arrow; transceiver screen is compact (arrow image beside mode and
       distance) so it no longer hides the rescuer
+- [x] Top-down follow camera (heading-up, ~60° tilt) while playing; dig panel moved to the bottom
+- [x] Faster movement: walk 3.6 m/s, debris 2.7, slow 0.8, turn 2.8 rad/s (gait retuned)
+- [ ] Playtest the new speeds against the game clock (faster walking shortens the rescue time)
 
 ## M3 — Content checks
 - [x] Survival curve values checked against the sources (design.md §13); remove the TODO
