@@ -154,8 +154,8 @@ pub struct RescueAssets {
     pole: Handle<Mesh>,
     probe_mat: Handle<StandardMaterial>,
     probe_hit_mat: Handle<StandardMaterial>,
-    flag: Handle<Mesh>,
-    flag_mat: Handle<StandardMaterial>,
+    arrow_head: Handle<Mesh>,
+    arrow_shaft: Handle<Mesh>,
     hole: Handle<Mesh>,
     hole_mat: Handle<StandardMaterial>,
     pile: Handle<Mesh>,
@@ -204,8 +204,13 @@ fn load_assets(
         pole: meshes.add(Cylinder::new(0.012, 1.0)),
         probe_mat: materials.add(Color::srgb(0.75, 0.75, 0.8)),
         probe_hit_mat: materials.add(unlit(Color::srgb(1.0, 0.45, 0.1))),
-        flag: meshes.add(Cuboid::new(0.35, 0.22, 0.02)),
-        flag_mat: materials.add(unlit(Color::srgb(1.0, 0.8, 0.1))),
+        // Marker: a small yellow arrow pointing down at the snow (toon, like the figure).
+        arrow_head: meshes.add(toon::mesh(
+            Cone { radius: 0.11, height: 0.18 },
+            Color::srgb(1.0, 0.8, 0.1),
+            Quat::from_rotation_x(std::f32::consts::PI),
+        )),
+        arrow_shaft: meshes.add(toon::mesh(Cylinder::new(0.035, 0.22), Color::srgb(1.0, 0.8, 0.1), Quat::IDENTITY)),
         // Toon objects (see `toon`): colours are baked into the meshes.
         hole: meshes.add(toon::mesh(Cylinder::new(1.0, 1.0), Color::srgb(0.45, 0.58, 0.85), Quat::IDENTITY)),
         hole_mat: toon.surface.clone(),
@@ -318,16 +323,20 @@ fn handle_actions(
                     commands
                         .spawn((MarkerFlag, t, Visibility::default(), DespawnOnExit(AppState::Playing)))
                         .with_children(|f| {
-                            f.spawn((
-                                Mesh3d(assets.pole.clone()),
-                                MeshMaterial3d(assets.probe_mat.clone()),
-                                Transform::from_xyz(0.0, 0.5, 0.0).with_scale(Vec3::new(1.5, 1.0, 1.5)),
-                            ));
-                            f.spawn((
-                                Mesh3d(assets.flag.clone()),
-                                MeshMaterial3d(assets.flag_mat.clone()),
-                                Transform::from_xyz(0.18, 0.88, 0.0),
-                            ));
+                            // Tip just above the surface, the shaft above it.
+                            for (mesh, y) in [(&assets.arrow_head, 0.12), (&assets.arrow_shaft, 0.31)] {
+                                f.spawn((
+                                    Mesh3d(mesh.clone()),
+                                    MeshMaterial3d(assets.snow_mat.clone()),
+                                    Transform::from_xyz(0.0, y, 0.0),
+                                ))
+                                .with_child((
+                                    Mesh3d(mesh.clone()),
+                                    MeshMaterial3d(assets.ink.clone()),
+                                    Transform::from_scale(Vec3::splat(1.15)),
+                                    Pickable::IGNORE,
+                                ));
+                            }
                         });
                 }
                 rescue.say("Marker placed. Now probe around it (2).");

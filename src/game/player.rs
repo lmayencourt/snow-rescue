@@ -1,5 +1,12 @@
 //! The rescuer: tank-style movement (turn + walk), so following the transceiver arrow is
 //! "turn until the arrow points up, then walk".
+//!
+//! The model is a small jointed figure (pelvis, torso, head, two-part arms and legs) animated
+//! procedurally from the actual speed: a careful walk when moving slowly, blending into a run at
+//! full speed, a crouch while walking slowly with the transceiver low, and small steps when
+//! turning on the spot. The model looks towards local -z.
+
+use std::f32::consts::{PI, TAU};
 
 use bevy::prelude::*;
 
@@ -18,6 +25,7 @@ pub struct Player {
     /// Walking slowly with the transceiver low.
     pub slow: bool,
     path_timer: f32,
+    gait: Gait,
 }
 
 impl Player {
@@ -27,14 +35,56 @@ impl Player {
     }
 }
 
+/// Animation state of the figure.
+#[derive(Debug, Default)]
+struct Gait {
+    /// Speed along the facing direction this frame, m/s (negative when backing up).
+    speed: f32,
+    /// Turning rate this frame, rad/s.
+    turn: f32,
+    /// Stride cycle, radians: one full turn is two steps.
+    phase: f32,
+    /// Smoothed 0 (standing) to 1 (moving).
+    moving: f32,
+    /// Smoothed 0 (walk) to 1 (run).
+    run: f32,
+    /// Smoothed 0 (upright) to 1 (crouched, transceiver low).
+    crouch: f32,
+}
+
+/// A joint of the figure. Its transform's rotation (and the pelvis height) is set every frame.
+/// Sides: -1 left (-x), +1 right (+x).
+#[derive(Component, Clone, Copy, Debug)]
+enum Joint {
+    Pelvis,
+    Torso,
+    Hip(f32),
+    Knee(f32),
+    Shoulder(f32),
+    Elbow(f32),
+}
+
+/// The transceiver in the right hand, shown while it is the selected tool.
+#[derive(Component)]
+struct HeldTransceiver;
+
 const WALK_SPEED: f32 = 2.2;
 const DEBRIS_SPEED: f32 = 1.6;
 const SLOW_SPEED: f32 = 0.5;
 const TURN_SPEED: f32 = 2.0;
 
+/// Height of the hip joints above the feet when standing.
+const PELVIS_Y: f32 = 0.89;
+const LEG_SEGMENT: f32 = 0.4;
+const ARM_SEGMENT: f32 = 0.3;
+/// Arms hang slightly away from the body.
+const ARM_SPREAD: f32 = 0.12;
+
 pub fn plugin(app: &mut App) {
-    app.add_systems(OnEnter(AppState::Playing), spawn_player.after(super::rescue::setup))
-        .add_systems(Update, move_player.run_if(in_state(AppState::Playing)));
+    app.add_systems(OnEnter(AppState::Playing), spawn_player.after(super::rescue::setup)).add_systems(
+        Update,
+        (move_player, animate_player.after(move_player)).run_if(in_state(AppState::Playing)),
+    );
 }
 
 fn spawn_player(
@@ -44,21 +94,96 @@ fn spawn_player(
     toon: Res<ToonMaterials>,
 ) {
     let start = rescue.scenario.start;
-    let body = meshes.add(toon::mesh(Capsule3d::new(0.28, 0.9), Color::srgb(0.15, 0.45, 0.75), Quat::IDENTITY));
-    let head = meshes.add(toon::mesh(Sphere::new(0.2).mesh().uv(10, 7), Color::srgb(0.95, 0.8, 0.7), Quat::IDENTITY));
-    let pack = meshes.add(toon::mesh(Cuboid::new(0.4, 0.5, 0.22), Color::srgb(0.95, 0.55, 0.1), Quat::IDENTITY));
+
+    let jacket = Color::srgb(0.15, 0.45, 0.75);
+    let pants = Color::srgb(0.18, 0.2, 0.3);
+    let skin = Color::srgb(0.95, 0.8, 0.7);
+    let beanie_red = Color::srgb(0.85, 0.2, 0.2);
+    let glove_grey = Color::srgb(0.15, 0.15, 0.2);
+    let boot_brown = Color::srgb(0.32, 0.2, 0.12);
+    let orange = Color::srgb(0.95, 0.55, 0.1);
+    let yellow = Color::srgb(0.98, 0.85, 0.15);
+    let mut part = |shape: Mesh, color: Color| meshes.add(toon::mesh(shape, color, Quat::IDENTITY));
+
+    let hips = part(Cuboid::new(0.32, 0.18, 0.22).into(), pants);
+    let thigh = part(Capsule3d::new(0.085, LEG_SEGMENT - 0.15).into(), pants);
+    let shin = part(Capsule3d::new(0.075, LEG_SEGMENT - 0.15).into(), pants);
+    let boot = part(Cuboid::new(0.15, 0.1, 0.27).into(), boot_brown);
+    let torso = part(Capsule3d::new(0.19, 0.26).into(), jacket);
+    let head = part(Sphere::new(0.15).mesh().uv(10, 7), skin);
+    let beanie = part(Sphere::new(0.16).mesh().uv(10, 7), beanie_red);
+    let pack = part(Cuboid::new(0.36, 0.44, 0.2).into(), orange);
+    let upper_arm = part(Capsule3d::new(0.065, ARM_SEGMENT - 0.12).into(), jacket);
+    let forearm = part(Capsule3d::new(0.06, ARM_SEGMENT - 0.14).into(), jacket);
+    let glove = part(Sphere::new(0.07).mesh().uv(8, 6), glove_grey);
+    let transceiver = part(Cuboid::new(0.09, 0.14, 0.035).into(), yellow);
+
+    let joint = |joint: Joint, x: f32, y: f32| (joint, Transform::from_xyz(x, y, 0.0), Visibility::default());
+
     commands
         .spawn((
-            Player { yaw: 0.0, slow: false, path_timer: 0.0 },
+            Player { yaw: 0.0, slow: false, path_timer: 0.0, gait: Gait::default() },
             Transform::from_xyz(start.x, terrain::height(start.x, start.y), start.y),
             Visibility::default(),
             DespawnOnExit(AppState::Playing),
         ))
-        .with_children(|p| {
-            toon::spawn_outlined(p, body, &toon, Transform::from_xyz(0.0, 0.75, 0.0), 0.08);
-            toon::spawn_outlined(p, head, &toon, Transform::from_xyz(0.0, 1.55, 0.0), 0.12);
-            // Backpack on the back (local +z, the model looks towards -z).
-            toon::spawn_outlined(p, pack, &toon, Transform::from_xyz(0.0, 0.95, 0.3), 0.1);
+        .with_children(|root| {
+            root.spawn(joint(Joint::Pelvis, 0.0, PELVIS_Y)).with_children(|pelvis| {
+                toon::spawn_outlined(pelvis, hips, &toon, Transform::from_xyz(0.0, -0.02, 0.0), 0.1);
+
+                for side in [-1.0, 1.0] {
+                    pelvis.spawn(joint(Joint::Hip(side), 0.1 * side, -0.04)).with_children(|hip| {
+                        let mid = Transform::from_xyz(0.0, -LEG_SEGMENT / 2.0, 0.0);
+                        toon::spawn_outlined(hip, thigh.clone(), &toon, mid, 0.12);
+                        hip.spawn(joint(Joint::Knee(side), 0.0, -LEG_SEGMENT)).with_children(|knee| {
+                            toon::spawn_outlined(knee, shin.clone(), &toon, mid, 0.12);
+                            // Toes forward (-z).
+                            let foot = Transform::from_xyz(0.0, -LEG_SEGMENT, -0.05);
+                            toon::spawn_outlined(knee, boot.clone(), &toon, foot, 0.12);
+                        });
+                    });
+                }
+
+                pelvis.spawn(joint(Joint::Torso, 0.0, 0.05)).with_children(|body| {
+                    toon::spawn_outlined(body, torso, &toon, Transform::from_xyz(0.0, 0.27, 0.0), 0.08);
+                    toon::spawn_outlined(body, head, &toon, Transform::from_xyz(0.0, 0.72, 0.0), 0.12);
+                    let cap = Transform::from_xyz(0.0, 0.77, 0.01).with_scale(Vec3::new(1.0, 0.7, 1.0));
+                    toon::spawn_outlined(body, beanie, &toon, cap, 0.1);
+                    // Backpack on the back (+z).
+                    toon::spawn_outlined(body, pack, &toon, Transform::from_xyz(0.0, 0.3, 0.27), 0.1);
+
+                    for side in [-1.0, 1.0] {
+                        body.spawn(joint(Joint::Shoulder(side), 0.25 * side, 0.47)).with_children(|shoulder| {
+                            let upper = Transform::from_xyz(0.0, -ARM_SEGMENT / 2.0, 0.0);
+                            toon::spawn_outlined(shoulder, upper_arm.clone(), &toon, upper, 0.12);
+                            shoulder.spawn(joint(Joint::Elbow(side), 0.0, -ARM_SEGMENT)).with_children(|elbow| {
+                                let lower = Transform::from_xyz(0.0, -ARM_SEGMENT / 2.0 + 0.01, 0.0);
+                                toon::spawn_outlined(elbow, forearm.clone(), &toon, lower, 0.12);
+                                let hand = Transform::from_xyz(0.0, -ARM_SEGMENT, 0.0);
+                                toon::spawn_outlined(elbow, glove.clone(), &toon, hand, 0.15);
+                                if side > 0.0 {
+                                    // Held in front of the palm, screen facing the rescuer.
+                                    elbow
+                                        .spawn((
+                                            HeldTransceiver,
+                                            Transform::from_xyz(0.0, -ARM_SEGMENT - 0.06, -0.06),
+                                            Visibility::default(),
+                                        ))
+                                        .with_children(|held| {
+                                            toon::spawn_outlined(
+                                                held,
+                                                transceiver.clone(),
+                                                &toon,
+                                                Transform::default(),
+                                                0.15,
+                                            );
+                                        });
+                                }
+                            });
+                        });
+                    }
+                });
+            });
         });
 }
 
@@ -73,11 +198,15 @@ pub fn move_player(
     visibility.set_if_neq(if rescue.tool == Tool::Probe { Visibility::Hidden } else { Visibility::Inherited });
     let dt = time.delta_secs();
     player.slow = controls.slow;
+    player.gait.speed = 0.0;
+    player.gait.turn = 0.0;
 
     if rescue.can_move() {
         // Turning right is clockwise seen from above.
-        player.yaw -= controls.axis.x * TURN_SPEED * dt * if controls.slow { 0.6 } else { 1.0 };
+        let turn = -controls.axis.x * TURN_SPEED * if controls.slow { 0.6 } else { 1.0 };
+        player.yaw += turn * dt;
         let mut pos = Vec2::new(transform.translation.x, transform.translation.z);
+        let before = pos;
         let speed = if controls.slow {
             SLOW_SPEED
         } else if terrain::in_debris(pos.x, pos.y) {
@@ -89,6 +218,11 @@ pub fn move_player(
         pos.x = pos.x.clamp(terrain::TERRAIN_MIN_X + 5.0, terrain::TERRAIN_MAX_X - 5.0);
         pos.y = pos.y.clamp(terrain::TERRAIN_MIN_Z + 5.0, terrain::TERRAIN_MAX_Z - 5.0);
         transform.translation = Vec3::new(pos.x, terrain::height(pos.x, pos.y), pos.y);
+        if dt > 0.0 {
+            // Actual motion, so the legs stop when blocked at the edge of the terrain.
+            player.gait.speed = (pos - before).dot(player.facing()) / dt;
+            player.gait.turn = turn;
+        }
     }
     let facing = player.facing();
     transform.rotation = Transform::IDENTITY.looking_to(Vec3::new(facing.x, 0.0, facing.y), Vec3::Y).rotation;
@@ -98,5 +232,79 @@ pub fn move_player(
     if player.path_timer <= 0.0 && !rescue.is_over() {
         player.path_timer = 0.5;
         rescue.path.push(Vec2::new(transform.translation.x, transform.translation.z));
+    }
+}
+
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn animate_player(
+    time: Res<Time>,
+    rescue: Res<Rescue>,
+    mut player: Single<&mut Player>,
+    mut joints: Query<(&Joint, &mut Transform)>,
+    mut held: Query<&mut Visibility, With<HeldTransceiver>>,
+) {
+    let dt = time.delta_secs();
+    let slow = player.slow;
+    let g = &mut player.gait;
+
+    // Turning on the spot also makes the feet step.
+    let stride = g.speed.abs() + g.turn.abs() * 0.35;
+    let ease = 1.0 - (-10.0 * dt).exp();
+    g.moving += ((stride / 0.3).min(1.0) - g.moving) * ease;
+    g.run += (((g.speed.abs() - 0.8) / 1.2).clamp(0.0, 1.0) - g.run) * ease;
+    g.crouch += (if slow { 1.0 } else { 0.0 } - g.crouch) * ease;
+    let step = mix(0.45, 0.8, g.run);
+    let direction = if g.speed < -0.05 { -1.0 } else { 1.0 };
+    g.phase = (g.phase + direction * stride * dt / step * PI).rem_euclid(TAU);
+
+    let (w, r, c) = (g.moving, g.run, g.crouch);
+    let leg_swing = mix(0.4, 0.75, r) * w;
+    let knee_lift = mix(0.55, 1.3, r) * w;
+    let knee_base = mix(0.05, 0.25, r) * w + 0.4 * c;
+    let arm_swing = mix(0.3, 0.75, r) * w;
+    let elbow_bend = 0.15 + mix(0.15, 1.3, r) * w;
+    let bob = mix(0.025, 0.06, r) * w;
+    let lean = mix(0.04, 0.22, r) * w + 0.3 * c;
+    let holding = rescue.tool == Tool::Transceiver;
+
+    for (joint, mut transform) in &mut joints {
+        // Phase of the leg on this side: the right leg is half a cycle behind the left one.
+        let side_phase = |side: f32| if side < 0.0 { g.phase } else { g.phase + PI };
+        // Positive rotations about x swing a hanging limb forward (-z).
+        let rotation = match *joint {
+            Joint::Pelvis => {
+                // Lowest when the legs are spread, never above the standing height.
+                transform.translation.y = PELVIS_Y - 0.08 * c + bob * (g.phase.cos().abs() - 1.0);
+                Quat::IDENTITY
+            }
+            Joint::Torso => Quat::from_rotation_x(-lean) * Quat::from_rotation_y(0.12 * w * g.phase.sin()),
+            Joint::Hip(side) => {
+                Quat::from_rotation_x(leg_swing * side_phase(side).sin() + 0.25 * c)
+            }
+            // The knee bends while the leg swings forward.
+            Joint::Knee(side) => {
+                Quat::from_rotation_x(-(knee_base + knee_lift * side_phase(side).cos().max(0.0)))
+            }
+            Joint::Shoulder(side) => {
+                let swing = if holding && side > 0.0 {
+                    // Transceiver held up in front of the chest, steadier when crouched.
+                    0.5 + 0.2 * c + 0.1 * arm_swing * g.phase.sin()
+                } else {
+                    -arm_swing * side_phase(side).sin()
+                };
+                Quat::from_rotation_z(ARM_SPREAD * side) * Quat::from_rotation_x(swing)
+            }
+            Joint::Elbow(side) => {
+                Quat::from_rotation_x(if holding && side > 0.0 { 1.1 } else { elbow_bend })
+            }
+        };
+        transform.rotation = rotation;
+    }
+
+    for mut visibility in &mut held {
+        visibility.set_if_neq(if holding { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
