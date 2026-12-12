@@ -31,6 +31,9 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
       WESL), so it works the same on WebGL2 and phones. Tonemapping off to keep the palette.
 - [x] Applied to terrain, trees, rocks, peaks, player, hole, snow pile, victim
 - [x] Outlines with inverted hulls on trees, rocks, player and victim
+- [x] Jointed rescuer figure, animated from speed (walk, run, crouch when slow, transceiver held)
+- [x] Marker is a small down arrow; transceiver screen is compact (arrow image beside mode and
+      distance) so it no longer hides the rescuer
 
 ## M3 — Content checks
 - [x] Survival curve values checked against the sources (design.md §13); remove the TODO

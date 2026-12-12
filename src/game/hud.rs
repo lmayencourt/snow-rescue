@@ -1,7 +1,11 @@
 //! In-game HUD: clock and survival, hints, transceiver screen, tool buttons, digging
 //! mini-game and the touch joystick.
 
-use bevy::prelude::*;
+use bevy::{
+    asset::RenderAssetUsages,
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+};
 
 use super::{
     AppState,
@@ -74,7 +78,8 @@ fn full_screen() -> impl Bundle {
     )
 }
 
-fn spawn_hud(mut commands: Commands) {
+fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let arrow = images.add(arrow_image());
     commands.spawn(full_screen()).with_children(|root| {
         // Top left: clock and survival.
         root.spawn(panel(Node {
@@ -150,20 +155,19 @@ fn spawn_hud(mut commands: Commands) {
             spawn_action_button(c, "DIG", "Space", Action::Dig, DigButton);
         });
 
-        // Bottom centre: transceiver screen.
+        // Bottom centre: transceiver screen, kept low and compact so the rescuer stays visible.
         root.spawn((
             Node {
                 position_type: PositionType::Absolute,
-                bottom: px(12),
+                bottom: px(10),
                 left: percent(50),
-                width: px(220),
-                margin: UiRect::left(px(-110)),
-                flex_direction: FlexDirection::Column,
+                width: px(170),
+                margin: UiRect::left(px(-85)),
                 align_items: AlignItems::Center,
-                padding: UiRect::all(px(10)),
-                row_gap: px(4),
-                border: UiRect::all(px(6)),
-                border_radius: BorderRadius::all(px(18)),
+                padding: UiRect::axes(px(8), px(5)),
+                column_gap: px(8),
+                border: UiRect::all(px(4)),
+                border_radius: BorderRadius::all(px(12)),
                 ..default()
             },
             BackgroundColor(SCREEN_GREEN),
@@ -172,35 +176,33 @@ fn spawn_hud(mut commands: Commands) {
             TransceiverScreen,
         ))
         .with_children(|s| {
+            // Arrow pointing up when the signal is straight ahead, rotated as a whole.
             s.spawn((
-                Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, ..default() },
+                Node { width: px(52), height: px(52), flex_shrink: 0.0, ..default() },
+                ImageNode::new(arrow).with_color(INK),
+                Pickable::IGNORE,
+                Arrow,
+            ));
+            s.spawn((
+                Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, row_gap: px(2), ..default() },
                 Pickable::IGNORE,
             ))
-            .with_children(|row| {
-                row.spawn((text("SEND", 14.0, INK), ModeText));
-                row.spawn((
-                    Node { width: px(12), height: px(12), border_radius: BorderRadius::all(px(6)), ..default() },
-                    BackgroundColor(INK),
+            .with_children(|col| {
+                col.spawn((
+                    Node { width: percent(100), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() },
                     Pickable::IGNORE,
-                    Pulse,
-                ));
-            });
-            // Arrow: a shaft and a diamond head, rotated as a whole.
-            s.spawn((Node { width: px(80), height: px(80), ..default() }, Pickable::IGNORE, Arrow))
-                .with_children(|a| {
-                    a.spawn((
-                        Node { position_type: PositionType::Absolute, left: px(35), top: px(28), width: px(10), height: px(46), ..default() },
+                ))
+                .with_children(|row| {
+                    row.spawn((text("SEND", 12.0, INK), ModeText));
+                    row.spawn((
+                        Node { width: px(10), height: px(10), border_radius: BorderRadius::all(px(5)), ..default() },
                         BackgroundColor(INK),
                         Pickable::IGNORE,
-                    ));
-                    a.spawn((
-                        Node { position_type: PositionType::Absolute, left: px(22), top: px(6), width: px(36), height: px(36), ..default() },
-                        UiTransform::from_rotation(Rot2::degrees(45.0)),
-                        BackgroundColor(INK),
-                        Pickable::IGNORE,
+                        Pulse,
                     ));
                 });
-            s.spawn((text("--", 34.0, INK), DistanceText));
+                col.spawn((text("--", 24.0, INK), DistanceText));
+            });
         });
 
         // Digging mini-game.
@@ -362,6 +364,42 @@ fn update_hint(rescue: Res<Rescue>, mut hint_text: Single<&mut Text, With<HintTe
     if hint_text.0 != h {
         hint_text.0 = h;
     }
+}
+
+/// A white arrow pointing up (tinted by the `ImageNode`), with a triangular head and a shaft,
+/// supersampled for smooth edges.
+fn arrow_image() -> Image {
+    const SIZE: u32 = 64;
+    const SAMPLES: u32 = 4;
+    let inside = |x: f32, y: f32| {
+        // x from -1 (left) to 1, y from -1 (top) to 1.
+        let head = (-0.95..=0.05).contains(&y) && x.abs() <= 0.8 * (y + 0.95);
+        let shaft = (0.0..=0.95).contains(&y) && x.abs() <= 0.24;
+        head || shaft
+    };
+    let mut data = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for py in 0..SIZE {
+        for px in 0..SIZE {
+            let mut hits = 0;
+            for sy in 0..SAMPLES {
+                for sx in 0..SAMPLES {
+                    let to_unit = |p: u32, s: u32| ((p * SAMPLES + s) as f32 + 0.5) / (SIZE * SAMPLES) as f32 * 2.0 - 1.0;
+                    if inside(to_unit(px, sx), to_unit(py, sy)) {
+                        hits += 1;
+                    }
+                }
+            }
+            let alpha = (hits * 255 / (SAMPLES * SAMPLES)) as u8;
+            data.extend_from_slice(&[255, 255, 255, alpha]);
+        }
+    }
+    Image::new(
+        Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
 }
 
 fn update_transceiver_screen(
