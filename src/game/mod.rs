@@ -8,6 +8,7 @@ mod hud;
 mod input;
 mod player;
 mod rescue;
+mod rocks;
 mod title;
 mod toon;
 mod ui;

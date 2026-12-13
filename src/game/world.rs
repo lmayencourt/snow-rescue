@@ -2,7 +2,10 @@
 
 use bevy::{asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology};
 
-use super::toon::{self, ToonMaterials};
+use super::{
+    rocks,
+    toon::{self, ToonMaterials},
+};
 use crate::sim::{rng::Rng, terrain};
 
 pub fn plugin(app: &mut App) {
@@ -26,13 +29,17 @@ fn spawn_world(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, toon: R
         Color::srgb(0.13, 0.30, 0.27),
         Quat::IDENTITY,
     ));
-    let rock = meshes.add(toon::mesh(
-        Sphere::new(1.0).mesh().ico(1).unwrap(),
-        Color::srgb(0.38, 0.36, 0.42),
-        Quat::IDENTITY,
-    ));
-
     let mut rng = Rng::new(2026);
+    // A handful of boulder shapes shared by all rocks.
+    // Their shading is baked for a level ground, so they are only scaled and moved.
+    let rocks: Vec<Handle<Mesh>> = (0..10)
+        .map(|_| {
+            let half = Vec3::new(1.0, rng.range(0.55, 0.8), rng.range(0.7, 0.95));
+            let yaw = rng.range(0.0, std::f32::consts::TAU);
+            let rotation = rocks::tilted(&mut rng, yaw, 0.15);
+            meshes.add(rocks::lump(&mut rng, rocks::Material::Granite, half, rotation))
+        })
+        .collect();
     // Trees and rocks around the avalanche path, never on the debris.
     for _ in 0..260 {
         let x = rng.range(terrain::TERRAIN_MIN_X, terrain::TERRAIN_MAX_X);
@@ -50,7 +57,10 @@ fn spawn_world(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, toon: R
                     toon::spawn_outlined(tree, crown.clone(), &toon, Transform::from_xyz(0.0, 3.6, 0.0), 0.06);
                 });
         } else {
-            spawn_rock(&mut commands, &rock, &toon, Transform::from_xyz(x, y, z).with_scale(Vec3::new(1.6, 0.9, 1.3) * scale));
+            let rock = &rocks[rng.next_u64() as usize % rocks.len()];
+            // Sunk a little, as if partly buried.
+            let t = Transform::from_xyz(x, y - 0.2 * scale, z).with_scale(Vec3::splat(1.5 * scale));
+            spawn_rock(&mut commands, rock, &toon, t);
         }
     }
 
@@ -58,8 +68,8 @@ fn spawn_world(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, toon: R
     for i in 0..6 {
         let x = -20.0 + i as f32 * 8.0 + rng.range(-2.0, 2.0);
         let z = -45.0 + rng.range(-4.0, 4.0);
-        let t = Transform::from_xyz(x, terrain::height(x, z), z).with_scale(Vec3::new(3.0, 2.0, 2.5));
-        spawn_rock(&mut commands, &rock, &toon, t);
+        let t = Transform::from_xyz(x, terrain::height(x, z) - 0.3, z).with_scale(Vec3::splat(rng.range(2.4, 3.2)));
+        spawn_rock(&mut commands, &rocks[i % rocks.len()], &toon, t);
     }
 
     // Distant peaks.
@@ -80,7 +90,7 @@ fn spawn_world(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, toon: R
 
 fn spawn_rock(commands: &mut Commands, rock: &Handle<Mesh>, toon: &ToonMaterials, transform: Transform) {
     commands.spawn((toon::object(rock.clone(), toon), transform)).with_children(|r| {
-        r.spawn(toon::outline(rock.clone(), toon, 0.08));
+        r.spawn(toon::outline(rock.clone(), toon, 0.05));
     });
 }
 

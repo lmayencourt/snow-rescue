@@ -6,6 +6,7 @@ use super::{
     AppState,
     input::{Action, Actions},
     player::Player,
+    rocks,
     toon::{self, ToonMaterials},
 };
 use crate::sim::{
@@ -235,42 +236,85 @@ pub fn setup(mut commands: Commands, seed: Res<Seed>, level: Res<Level>) {
     commands.insert_resource(Rescue::new(seed.0, level.0));
 }
 
-/// The scenario's snow blocks: chunky boxes sunk into the debris, slightly tilted, some with a
-/// smaller chunk on top. Each has its own mesh, its shading baked for its orientation.
+/// The scenario's snow blocks, like real avalanche debris: hard slab broken into rounded,
+/// fractured chunks (sometimes split in two, or with a piece on top or leaning on a side), with
+/// snowballs scattered around their foot. Each chunk has its own mesh (see `rocks`).
 fn spawn_blocks(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     rescue: Res<Rescue>,
     toon: Res<ToonMaterials>,
 ) {
-    // A touch bluer than the snow around, so the blocks stand out from above.
-    let snow = Color::srgb(0.80, 0.86, 0.99);
+    use rocks::{Material, lump, tilted};
     let mut rng = Rng::new(rescue.scenario.blocks.len() as u64 * 7919 + 17);
     for block in &rescue.scenario.blocks {
-        // Sit on the lowest corner, a little sunk in.
+        // Sit on the lowest corner, sunk into the debris.
         let ground = block
             .corners()
             .iter()
             .map(|c| terrain::height(c.x, c.y))
             .fold(f32::MAX, f32::min);
-        let tilt = Quat::from_rotation_x(rng.range(-0.08, 0.08)) * Quat::from_rotation_z(rng.range(-0.08, 0.08));
-        let rotation = Quat::from_rotation_y(-block.yaw) * tilt;
-        let size = Vec3::new(block.half.x * 2.0, block.height + 0.3, block.half.y * 2.0);
-        let mesh = meshes.add(toon::mesh(Cuboid::from_size(size), snow, rotation));
-        let at = Vec3::new(block.center.x, ground + size.y / 2.0 - 0.3, block.center.y);
+        let sink = 0.3;
+        let (hx, hz, h) = (block.half.x, block.half.y, block.height + sink);
+        // Block axes to world (x, z), and the matching rotation about y.
+        let to_world = |l: Vec2| Vec2::from_angle(block.yaw).rotate(l);
+        let yaw = -block.yaw;
+        let mut parts: Vec<(Material, Vec3, Quat, Vec3, f32)> = Vec::new();
+
+        if hx > 1.3 && rng.next_f32() < 0.4 {
+            // Broken in two across its length, the pieces settled at different angles.
+            let cut = rng.range(-0.15, 0.15) * hx;
+            for (from, to) in [(-hx, cut), (cut, hx)] {
+                let half = Vec3::new((to - from) / 2.0 - 0.05, h / 2.0 * rng.range(0.8, 1.0), hz * rng.range(0.85, 1.0));
+                let o = to_world(Vec2::new((from + to) / 2.0, 0.0));
+                parts.push((Material::Slab, half, tilted(&mut rng, yaw, 0.16), Vec3::new(o.x, half.y - sink, o.y), 0.05));
+            }
+        } else {
+            let half = Vec3::new(hx, h / 2.0, hz);
+            parts.push((Material::Slab, half, tilted(&mut rng, yaw, 0.07), Vec3::new(0.0, half.y - sink, 0.0), 0.04));
+        }
+
+        if rng.next_f32() < 0.45 {
+            // A smaller piece resting on top.
+            let half = Vec3::new(hx * rng.range(0.3, 0.5), h * rng.range(0.18, 0.28), hz * rng.range(0.35, 0.55));
+            let o = to_world(Vec2::new(rng.range(-0.25, 0.25) * hx, rng.range(-0.2, 0.2) * hz));
+            let spin = yaw + rng.range(-0.6, 0.6);
+            let turn = tilted(&mut rng, spin, 0.25);
+            parts.push((Material::Slab, half, turn, Vec3::new(o.x, h - sink + half.y * 0.6, o.y), 0.07));
+        } else if rng.next_f32() < 0.5 {
+            // A thin plate leaning against one long side.
+            let side = if rng.next_f32() < 0.5 { 1.0 } else { -1.0 };
+            let half = Vec3::new(hx * rng.range(0.4, 0.6), h * rng.range(0.35, 0.45), rng.range(0.14, 0.2));
+            // Top tipped back onto the block.
+            let lean = Quat::from_rotation_x(-side * rng.range(0.45, 0.75));
+            let rotation = Quat::from_rotation_y(yaw + rng.range(-0.2, 0.2)) * lean;
+            let o = to_world(Vec2::new(rng.range(-0.3, 0.3) * hx, side * (hz - 0.25)));
+            parts.push((Material::Slab, half, rotation, Vec3::new(o.x, half.y * 0.8 - sink, o.y), 0.08));
+        }
+
+        // Debris snowballs around the foot of the block.
+        for _ in 0..rng.range(3.0, 8.0) as usize {
+            let r = rng.range(0.12, 0.32);
+            let along = rng.range(-1.0, 1.0);
+            let local = if rng.next_f32() < hx / (hx + hz) {
+                Vec2::new(along * hx, (hz + r * 0.6).copysign(rng.range(-1.0, 1.0)))
+            } else {
+                Vec2::new((hx + r * 0.6).copysign(rng.range(-1.0, 1.0)), along * hz)
+            };
+            let o = to_world(local);
+            let y = terrain::height(block.center.x + o.x, block.center.y + o.y) - ground + r * 0.35;
+            let half = Vec3::new(r, r * rng.range(0.7, 0.9), r * rng.range(0.8, 1.0));
+            let spin = rng.range(0.0, std::f32::consts::TAU);
+            parts.push((Material::Snowball, half, tilted(&mut rng, spin, 0.3), Vec3::new(o.x, y, o.y), 0.1));
+        }
+
+        let at = Vec3::new(block.center.x, ground, block.center.y);
         commands
             .spawn((Transform::from_translation(at), Visibility::default(), DespawnOnExit(AppState::Playing)))
             .with_children(|b| {
-                toon::spawn_outlined(b, mesh, &toon, Transform::from_rotation(rotation), 0.05);
-                if rng.next_f32() < 0.5 {
-                    let chunk = Vec3::new(size.x * rng.range(0.3, 0.5), size.y * 0.45, size.z * rng.range(0.4, 0.6));
-                    let turn = Quat::from_rotation_y(-block.yaw + rng.range(-0.5, 0.5));
-                    let local = Vec2::new(rng.range(-0.2, 0.2) * size.x, rng.range(-0.15, 0.15) * size.z);
-                    let offset = Vec2::from_angle(block.yaw).rotate(local);
-                    let mesh = meshes.add(toon::mesh(Cuboid::from_size(chunk), snow, turn));
-                    let t = Transform::from_xyz(offset.x, size.y / 2.0 + chunk.y / 2.0 - 0.1, offset.y)
-                        .with_rotation(turn);
-                    toon::spawn_outlined(b, mesh, &toon, t, 0.08);
+                for (material, half, rotation, offset, outline) in parts {
+                    let mesh = meshes.add(lump(&mut rng, material, half, rotation));
+                    toon::spawn_outlined(b, mesh, &toon, Transform::from_translation(offset), outline);
                 }
             });
     }
