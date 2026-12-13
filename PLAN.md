@@ -77,9 +77,11 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 ## M4 — Web build
 - [x] `wasm32-unknown-unknown` release build compiles, with Bevy's `webgl2` and `web`
       features enabled for the web target only
-- [ ] `trunk build --release`: trunk is not installed locally; the GitHub Pages workflow runs
-      it. Raw wasm before wasm-bindgen / `wasm-opt -Oz` is 44 MB (10 MB gzipped): check the
-      deployed size after the first CI run and trim Bevy features if it is too big for phones
+- [x] `trunk build --release` (trunk 0.22.2, as in CI) builds the site: wasm-opt needs the
+      WebAssembly features rustc now enables by default (`data-wasm-opt-params` in index.html).
+      Wasm after `wasm-opt -Oz` is 31 MB (9.8 MB gzipped)
+- [ ] First deploy: push to GitHub, set Settings → Pages → Source to "GitHub Actions", check
+      the game loads and plays on desktop and a phone; trim Bevy features if too slow to load
 - [x] README up to date (software-rendering fallback, `-j 2`)
 
 ## Status

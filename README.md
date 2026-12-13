@@ -47,7 +47,10 @@ cargo test --lib
   probing, digging, scenario generation and debrief analysis.
 - `src/game/`: Bevy plugins: world, player, input (keyboard, touch, buttons), rescue logic, HUD,
   title and debrief screens.
-- `.github/workflows/pages.yml`: builds the web version with trunk and deploys it to GitHub Pages.
+- `.github/workflows/pages.yml`: on each push to `main` (or by hand from the Actions tab), runs
+  the tests, builds the web version with trunk and deploys it to GitHub Pages. Once per
+  repository, set Settings → Pages → Source to "GitHub Actions". The game is then served at
+  `https://<user>.github.io/<repository>/`.
 
 If the native build cannot use the GPU (seen in virtual machines: "DeviceLost" errors), run it
 on Mesa's software Vulkan driver, with WebGL2-level features like the web build:
