@@ -121,7 +121,9 @@ impl ShovelPose {
 // Shovel key poses. Negative turns and twists face the right, where the snow is thrown.
 // The figure's arms are short for its height, so it bends well over the shovel, as a real
 // rescuer does. Both hands stay within reach along the whole stroke.
-const CARRY: ShovelPose = ShovelPose::new(Vec3::new(0.0, 1.2, 0.0), 0.35, 0.0, 0.0, 0.05, 0.0);
+// Carried across the body while walking: grip low on the right, the shaft rising to the front
+// left with the blade up at head height, both arms reaching out to it so they show.
+const CARRY: ShovelPose = ShovelPose::new(Vec3::new(0.2, 0.98, -0.3), 2.43, 1.0, 0.0, 0.05, 0.0);
 const READY: ShovelPose = ShovelPose::new(Vec3::new(0.0, 0.82, -0.12), 0.6, 0.0, 0.2, 0.6, 0.0);
 const CHOP: ShovelPose = ShovelPose::new(Vec3::new(0.0, 0.72, -0.2), 0.95, 0.0, 0.24, 0.7, 0.0);
 const THROW: ShovelPose = ShovelPose::new(Vec3::new(0.0, 1.15, -0.15), 0.45, -1.2, 0.06, 0.1, -0.75);
@@ -333,6 +335,20 @@ mod tests {
         let far = Vec3::new(0.25, 0.5, -2.0);
         let got = hand(shoulder, reach(shoulder, far, 0.3), 0.3);
         assert!(got.distance(Vec3::new(0.25, 0.5, -0.6)) < 1e-2, "{got}");
+    }
+
+    #[test]
+    fn shovel_is_carried_high_within_reach() {
+        let p = CARRY;
+        let rotation = Quat::from_rotation_y(p.turn) * Quat::from_rotation_x(p.tilt);
+        let left = p.grip + rotation * Vec3::new(0.0, -LEFT_HAND, 0.0);
+        let blade = p.grip + rotation * Vec3::new(0.0, -SHOVEL_LENGTH, 0.0);
+        // Shoulders of the standing figure, above its feet.
+        let shoulder = |side: f32| Vec3::new(0.25 * side, 1.41, 0.0);
+        assert!(left.distance(shoulder(-1.0)) < 0.58 && p.grip.distance(shoulder(1.0)) < 0.58);
+        // Hands out in front of the body; blade up at head height, in front and to the left.
+        assert!(left.z < -0.25 && p.grip.z < -0.25);
+        assert!(blade.y > 1.45 && blade.x < -0.1 && blade.z < -0.3, "{blade}");
     }
 
     #[test]

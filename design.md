@@ -135,8 +135,10 @@ The game must be playable in a desktop browser **and** in a phone / tablet brows
   - Flat-shaded facets with soft lighting: a warm sun wrapped round the shapes, a blue sky
     above. No outlines.
   - **Coloured shade** (blue) to keep the white snow readable.
-  - Atmosphere and detail: falling snow, sparkles on the snow, low clouds, wind drifts,
-    footprints, ski tracks and a soft shadow under the rescuer.
+  - Atmosphere and detail: falling snow, sparkles on the snow, wind drifts, footprints, ski
+    tracks and a soft shadow under the rescuer. (Low clouds were tried and removed for now.)
+  - Small rocky cliff bands on the open slopes beside the avalanche path: snow-capped granite
+    faces with fallen boulders below them.
 - A small, fixed colour palette, chosen early. Victim clothing and equipment use the strongest accent colour so that surface clues stand out.
 - UI: clean, hand-drawn-style transceiver screen and minimal HUD (clock, current tool).
 

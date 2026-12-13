@@ -67,7 +67,8 @@ fn spawn_world(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, look: R
     for _ in 0..260 {
         let x = rng.range(terrain::TERRAIN_MIN_X, terrain::TERRAIN_MAX_X);
         let z = rng.range(terrain::TERRAIN_MIN_Z + 20.0, terrain::TERRAIN_MAX_Z);
-        if x.abs() < terrain::DEBRIS_MAX_X + 10.0 {
+        // Not on the debris, and not on the rock faces.
+        if x.abs() < terrain::DEBRIS_MAX_X + 10.0 || terrain::rock(x, z) > 0.1 {
             continue;
         }
         let y = terrain::height(x, z);
@@ -123,6 +124,35 @@ fn spawn_world(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, look: R
         ));
     }
 
+    // The cliff faces: rows of big, faceted granite blocks over the steps in the terrain, with
+    // snow lying on their tops and ledges. Each is its own shape, lit for the way it faces.
+    for (at, down, drop) in terrain::cliff_faces(2.4) {
+        let half = Vec3::new(rng.range(1.4, 1.9), drop * rng.range(0.5, 0.62), rng.range(1.1, 1.5));
+        let yaw = down.x.atan2(down.y) + rng.range(-0.25, 0.25);
+        let rotation = rocks::tilted(&mut rng, yaw, 0.12);
+        let mesh = meshes.add(rocks::lump(&mut rng, rocks::Material::Granite, half, rotation));
+        let y = terrain::height(at.x, at.y) + rng.range(-0.1, 0.2) * drop;
+        spawn_rock(&mut commands, &mesh, &look, Transform::from_xyz(at.x, y, at.y));
+    }
+
+    // Boulders fallen from the cliffs, lying in the snow at their feet.
+    let mut fallen = 0;
+    for _ in 0..20_000 {
+        if fallen == 45 {
+            break;
+        }
+        let x = rng.range(terrain::TERRAIN_MIN_X, terrain::TERRAIN_MAX_X);
+        let z = rng.range(terrain::TERRAIN_MIN_Z, terrain::TERRAIN_MAX_Z);
+        let uphill = rng.range(1.5, 6.0);
+        if x.abs() < terrain::DEBRIS_MAX_X + 6.0 || terrain::rock(x, z) > 0.05 || terrain::rock(x, z - uphill) < 0.5 {
+            continue;
+        }
+        fallen += 1;
+        let size = rng.range(0.4, 1.3);
+        let t = Transform::from_xyz(x, terrain::height(x, z) - 0.25 * size, z).with_scale(Vec3::splat(size));
+        spawn_rock(&mut commands, &rocks[rng.next_u64() as usize % rocks.len()], &look, t);
+    }
+
     // A few rocks at the top of the avalanche path, where it released.
     for i in 0..6 {
         let x = -20.0 + i as f32 * 8.0 + rng.range(-2.0, 2.0);
@@ -160,8 +190,23 @@ fn snow_color(x: f32, z: f32) -> Color {
     let blotch = 0.06 * terrain::noise(x * 0.8 + 31.0, z * 0.8) + 0.04 * terrain::noise(x * 2.3 + 5.0, z * 2.1);
     let dull = 0.07 * terrain::noise(x * 0.22 + 20.0, z * 0.2).max(0.0);
     let debris = Vec3::new(0.88, 0.91, 0.99) + Vec3::new(blotch, blotch, blotch * 0.4) - Vec3::new(dull, dull * 0.8, dull * 0.3);
-    let c = fresh.lerp(debris, d);
+    let snow = fresh.lerp(debris, d);
+    // Bare rock on the cliffs and the steepest ridges: grey with a touch of brown, in streaks
+    // and patches, with snow still lying in some of the cracks.
+    let rock = terrain::rock(x, z);
+    if rock == 0.0 {
+        return Color::linear_rgb(snow.x, snow.y, snow.z);
+    }
+    let streak = 0.05 * terrain::noise(x * 1.3 - 4.0, z * 0.4 + 2.0) + 0.03 * terrain::noise(x * 3.1, z * 2.9);
+    let grey = Vec3::new(0.26, 0.23, 0.21) + Vec3::splat(streak);
+    let cracks = smooth01((terrain::noise(x * 1.1 + 17.0, z * 1.1) - 0.35) / 0.3);
+    let c = snow.lerp(grey, rock * (1.0 - 0.5 * cracks));
     Color::linear_rgb(c.x, c.y, c.z)
+}
+
+fn smooth01(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// The slope: a 1 m grid, with a finer 0.5 m grid over the debris so its lumps show.

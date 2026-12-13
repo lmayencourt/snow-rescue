@@ -20,8 +20,6 @@ pub enum Material {
     Snowball,
     /// Granite with snow lying on top.
     Granite,
-    /// A puff of low cloud: round and smooth, a little greyer underneath.
-    Cloud,
 }
 
 impl Material {
@@ -32,7 +30,6 @@ impl Material {
             Material::Slab => (5.0, 0.02, 6, 0.4),
             Material::Snowball => (2.2, 0.10, 1, 0.20),
             Material::Granite => (3.0, 0.04, 9, 0.42),
-            Material::Cloud => (2.0, 0.08, 0, 0.0),
         }
     }
 
@@ -52,10 +49,6 @@ impl Material {
                 }
             }
             Material::Snowball => Color::srgb(0.93 + 0.03 * j, 0.95 + 0.03 * j, 1.0),
-            Material::Cloud => {
-                let under = (-up).clamp(0.0, 1.0);
-                Color::srgb(1.0 - 0.12 * under, 1.0 - 0.09 * under, 1.0 - 0.02 * under)
-            }
             Material::Granite => {
                 if up > 0.62 {
                     Color::srgb(0.95 + 0.02 * j, 0.96 + 0.02 * j, 1.0)
@@ -75,7 +68,7 @@ impl Material {
 /// without rotating its transform.
 pub fn lump(rng: &mut Rng, material: Material, half: Vec3, rotation: Quat) -> Mesh {
     let (power, bumps, cuts, cut_depth) = material.shape();
-    let (dirs, indices) = if matches!(material, Material::Snowball | Material::Cloud) {
+    let (dirs, indices) = if matches!(material, Material::Snowball) {
         sphere_dirs()
     } else {
         cube_dirs(if half.max_element() > 0.6 { 4 } else { 2 })
@@ -206,7 +199,7 @@ mod tests {
     #[test]
     fn lumps_fit_their_size_and_face_outwards() {
         let mut rng = Rng::new(7);
-        for material in [Material::Slab, Material::Snowball, Material::Granite, Material::Cloud] {
+        for material in [Material::Slab, Material::Snowball, Material::Granite] {
             let half = Vec3::new(2.0, 0.8, 1.2);
             let mesh = lump(&mut rng, material, half, Quat::IDENTITY);
             let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {

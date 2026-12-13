@@ -47,7 +47,7 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 - [x] Soft-lit low-poly look (`src/game/look.rs`) replaces toon bands and outlines: wrapped
       warm sun, blue sky light, sun from the left of the playing view. Chunkier snowy firs, wind
       drifts on the untouched snow
-- [x] Atmosphere (`weather.rs`): falling snow, twinkling sparkles, drifting clouds. Traces
+- [x] Atmosphere (`weather.rs`): falling snow, twinkling sparkles (clouds removed for now). Traces
       (`traces.rs`): soft shadow under the rescuer, footprints, the group's ski tracks
 - [x] Bolder look: low sun (15°), lavender-white light and deep blue shade with a wide soft
       edge; avalanche path in a gully between ridges, broad rolls on the open snow; walking
@@ -60,6 +60,10 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
       the rescuer (bigger chunks for good strokes); dig panel keeps a fixed size (row reserved
       for the stroke text); rhythm cursor turns green inside the good zone. After a probe hit
       the camera zooms closer as the rescuer nears the probe (from 9 m, full within 4 m)
+- [x] Cliffs: seven small rock bands on the open slopes beside the path (`terrain::cliffs`):
+      a step with a bench above it, faced with rows of snow-capped granite blocks, grey rock
+      showing on the steep faces, boulders below; no trees on the faces
+- [x] Shovel carried across the body while walking, blade up at head height, arms reaching out
 - [ ] Check frame rate on a phone with the snowfall, sparkles and debris chunks (~1200 small
       meshes, ~125k terrain triangles)
 - [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade them if it

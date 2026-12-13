@@ -1,5 +1,4 @@
-//! Weather and light on the snow: falling snow, sparkles twinkling on the surface, and low clouds
-//! drifting over the upper slope.
+//! Weather and light on the snow: falling snow and sparkles twinkling on the surface.
 //!
 //! Flakes and sparkles live in a box around the point the camera looks at and wrap round it, so a
 //! few hundred are enough. All are tiny unlit meshes sharing one mesh and material each, which
@@ -9,7 +8,7 @@ use std::f32::consts::{FRAC_PI_4, TAU};
 
 use bevy::prelude::*;
 
-use super::{AppState, camera, rocks};
+use super::{AppState, camera};
 use crate::sim::{rng::Rng, terrain};
 
 const FLAKES: usize = 600;
@@ -32,19 +31,12 @@ struct Sparkle {
     rate: f32,
 }
 
-#[derive(Component)]
-struct Cloud {
-    speed: f32,
-}
-
 #[derive(Resource)]
 struct WeatherRng(Rng);
 
 pub fn plugin(app: &mut App) {
     app.insert_resource(WeatherRng(Rng::new(77)))
-        .add_systems(Startup, spawn_clouds)
         .add_systems(OnEnter(AppState::Playing), spawn_snow)
-        .add_systems(Update, drift_clouds)
         .add_systems(Update, (fall, twinkle).run_if(in_state(AppState::Playing)));
 }
 
@@ -167,46 +159,6 @@ fn twinkle(
         // A short, sharp glint, then nothing for a while.
         let glint = wave.max(0.0).powi(16);
         transform.scale = Vec3::splat(glint);
-    }
-}
-
-fn spawn_clouds(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let mut rng = Rng::new(404);
-    let mist = materials.add(StandardMaterial {
-        base_color: Color::srgba(1.0, 1.0, 1.0, 0.72),
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        ..default()
-    });
-    for _ in 0..8 {
-        let x = rng.range(terrain::TERRAIN_MIN_X, terrain::TERRAIN_MAX_X);
-        let z = rng.range(terrain::TERRAIN_MIN_Z + 5.0, -15.0);
-        let y = terrain::height(x, z) + rng.range(6.0, 14.0);
-        commands
-            .spawn((
-                Cloud { speed: rng.range(0.4, 0.9) },
-                Transform::from_xyz(x, y, z),
-                Visibility::default(),
-            ))
-            .with_children(|cloud| {
-                // A few soft lumps side by side, flatter and wider than tall.
-                let size = rng.range(5.0, 9.0);
-                for i in 0..rng.range(3.0, 5.0) as usize {
-                    let half = Vec3::new(size * rng.range(0.4, 0.6), size * rng.range(0.18, 0.28), size * rng.range(0.3, 0.45));
-                    let mesh = rocks::lump(&mut rng, rocks::Material::Cloud, half, Quat::IDENTITY);
-                    let at = Vec3::new((i as f32 - 1.5) * size * 0.45, rng.range(-0.3, 0.5) * half.y, rng.range(-0.3, 0.3) * size);
-                    cloud.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mist.clone()), Transform::from_translation(at)));
-                }
-            });
-    }
-}
-
-fn drift_clouds(time: Res<Time>, mut clouds: Query<(&Cloud, &mut Transform)>) {
-    let span = terrain::TERRAIN_MAX_X - terrain::TERRAIN_MIN_X + 40.0;
-    for (cloud, mut transform) in &mut clouds {
-        let x = transform.translation.x + cloud.speed * time.delta_secs();
-        // Leaving on one side, back on the other.
-        transform.translation.x = (x - terrain::TERRAIN_MIN_X + 20.0).rem_euclid(span) + terrain::TERRAIN_MIN_X - 20.0;
     }
 }
 

@@ -1,5 +1,7 @@
 //! The fixed MVP slope: a 25° mountainside with an avalanche debris area.
 
+use bevy::math::Vec2;
+
 /// Slope steepness (tan 25°).
 pub const SLOPE_TAN: f32 = 0.466;
 
@@ -78,7 +80,83 @@ fn relief(x: f32, z: f32) -> f32 {
     // Rolls only on the open snow beside the debris and above the start, never under the start.
     let beside = smooth(((x.abs() - 33.0) / 8.0).clamp(0.0, 1.0));
     let above = smooth(((-z - 6.0) / 10.0).clamp(0.0, 1.0));
-    ridges + rolls * beside.max(above)
+    ridges + rolls * beside.max(above) + cliffs(x, z).0
+}
+
+/// Small cliff bands on the open mountain beside the avalanche path, where the slope is steep
+/// enough for rock to break through: each a step down the slope (a rock face a few metres
+/// high) with a gentler bench above it. Centre (x, z), downhill direction of the face (x, z),
+/// half length along the face and face height, metres.
+const CLIFFS: [(f32, f32, f32, f32, f32, f32); 7] = [
+    // Above the release zone, on both sides of the ski tracks.
+    (-62.0, -40.0, 0.25, 1.0, 16.0, 7.5),
+    (58.0, -52.0, -0.2, 1.0, 14.0, 7.0),
+    // On the ridges either side of the gully, facing down the slope.
+    (-66.0, 22.0, 0.0, 1.0, 14.0, 7.0),
+    (68.0, 48.0, 0.1, 1.0, 13.0, 8.0),
+    (-60.0, 95.0, -0.15, 1.0, 15.0, 7.5),
+    // Facing into the gully, on the inner side of the ridges.
+    (-50.0, 62.0, 1.0, 0.35, 9.0, 5.5),
+    (52.0, 118.0, -1.0, 0.3, 10.0, 6.0),
+];
+
+/// Height added by the cliff bands, and how much of a rock face there is (0 to 1).
+fn cliffs(x: f32, z: f32) -> (f32, f32) {
+    let (mut height, mut face) = (0.0, 0.0_f32);
+    for (cx, cz, dx, dz, half, drop) in CLIFFS {
+        let down = Vec2::new(dx, dz).normalize();
+        let p = Vec2::new(x - cx, z - cz);
+        let along = p.perp_dot(down);
+        // Fades out at the ends, at uneven lengths.
+        let ends = smooth(((half + 4.0 * noise(along * 0.2 + cx, cz) - along.abs()) / 6.0).clamp(0.0, 1.0));
+        if ends == 0.0 {
+            continue;
+        }
+        // The face line juts out and in (buttresses and gullies); its height varies.
+        let s = p.dot(down) + 1.8 * noise(along * 0.35 + cz, cx);
+        let drop = drop * ends * (0.75 + 0.25 * noise(along * 0.15 - cx, 3.0));
+        // Steep face 2.5 m across; above it, a bench rising back to the slope over 14 m.
+        let below = smooth(((s + 1.25) / 2.5).clamp(0.0, 1.0));
+        let bench = smooth(((s + 14.0) / 12.75).clamp(0.0, 1.0));
+        let rock = 4.0 * below * (1.0 - below);
+        // Broken rock on the face.
+        let rough = 0.45 * rock * ends * noise(x * 0.9 + 3.0, z * 0.9 - 7.0);
+        height += drop * (bench - below) + rough;
+        face = face.max(rock * ends);
+    }
+    (height, face)
+}
+
+/// Points along the foot-to-top middle of each cliff face, about `spacing` apart: where it is,
+/// which way it faces (downhill, unit) and how high it is there.
+pub fn cliff_faces(spacing: f32) -> Vec<(Vec2, Vec2, f32)> {
+    let mut faces = Vec::new();
+    for (cx, cz, dx, dz, half, drop) in CLIFFS {
+        let down = Vec2::new(dx, dz).normalize();
+        // Across the face, so that `p.dot(across)` is `along` in `cliffs`.
+        let across = Vec2::new(down.y, -down.x);
+        let n = ((2.0 * half + 8.0) / spacing) as i32;
+        for i in 0..=n {
+            let along = -half - 4.0 + i as f32 * spacing;
+            let ends = smooth(((half + 4.0 * noise(along * 0.2 + cx, cz) - along.abs()) / 6.0).clamp(0.0, 1.0));
+            if ends < 0.3 {
+                continue;
+            }
+            let at = Vec2::new(cx, cz) + across * along - down * 1.8 * noise(along * 0.35 + cz, cx);
+            faces.push((at, down, drop * ends * (0.75 + 0.25 * noise(along * 0.15 - cx, 3.0))));
+        }
+    }
+    faces
+}
+
+/// How much of a bare rock face there is at (x, z), 0 to 1: the steep faces of the cliff bands.
+pub fn rock(x: f32, z: f32) -> f32 {
+    let face = cliffs(x, z).1;
+    if face == 0.0 {
+        return 0.0;
+    }
+    // Only where the face is really steep (more than about 32°), so its ends melt into the snow.
+    face.powf(0.35) * smooth(((0.88 - normal(x, z)[1]) / 0.08).clamp(0.0, 1.0))
 }
 
 /// Surface height (metres) at a horizontal position.
@@ -122,6 +200,19 @@ mod tests {
         let floor = height(0.0, 50.0);
         assert!(height(-70.0, 50.0) > floor + 6.0 && height(70.0, 50.0) > floor + 6.0);
         assert_eq!(relief(5.0, -3.0), 0.0);
+    }
+
+    #[test]
+    fn cliff_faces_lie_on_the_steep_faces() {
+        let faces = cliff_faces(2.5);
+        assert!(faces.len() > 40);
+        for (at, down, drop) in faces {
+            // Off the avalanche path, and the ground drops along `down` across the face.
+            assert!(at.x.abs() > DEBRIS_MAX_X + 10.0, "{at}");
+            let fall = height(at.x - 1.5 * down.x, at.y - 1.5 * down.y) - height(at.x + 1.5 * down.x, at.y + 1.5 * down.y);
+            assert!(fall > 0.5 * drop, "{at}: {fall} < {drop}");
+            assert!(rock(at.x, at.y) > 0.5);
+        }
     }
 
     #[test]
