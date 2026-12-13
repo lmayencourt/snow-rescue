@@ -12,7 +12,9 @@ use super::{AppState, camera};
 use crate::sim::{rng::Rng, terrain};
 
 const FLAKES: usize = 600;
-/// Size of the box of falling snow round the camera focus (x, y, z), metres.
+/// Size of the box of falling snow round the camera focus (x, y, z), metres, at the walking
+/// view; it grows with wider views (the glide from the menu) so the snow always fills the
+/// screen.
 const SNOW_BOX: Vec3 = Vec3::new(56.0, 30.0, 56.0);
 const SPARKLES: usize = 140;
 /// Sparkles twinkle on the snow within this distance of the camera focus.
@@ -23,6 +25,9 @@ struct Flake {
     speed: f32,
     phase: f32,
     size: f32,
+    /// Place in the snow box, each coordinate from 0 to 1. Kept relative, so when the box grows
+    /// or shrinks with the zoom the flakes spread or close in smoothly instead of jumping.
+    at: Vec3,
 }
 
 #[derive(Component)]
@@ -57,12 +62,13 @@ fn spawn_snow(
     let flake_mat = materials.add(unlit(Color::srgb(0.98, 0.99, 1.0)));
     let face = facing_camera();
     for _ in 0..FLAKES {
-        let p = Vec3::new(rng.range(-0.5, 0.5), rng.range(-0.5, 0.5), rng.range(-0.5, 0.5)) * SNOW_BOX;
+        let at = Vec3::new(rng.next_f32(), rng.next_f32(), rng.next_f32());
         commands.spawn((
-            Flake { speed: rng.range(0.6, 1.3), phase: rng.range(0.0, TAU), size: rng.range(0.6, 1.3) },
+            Flake { speed: rng.range(0.6, 1.3), phase: rng.range(0.0, TAU), size: rng.range(0.6, 1.3), at },
             Mesh3d(flake.clone()),
             MeshMaterial3d(flake_mat.clone()),
-            Transform::from_translation(p).with_rotation(face),
+            // Placed round the focus on the first frame.
+            Transform::from_translation(Vec3::splat(1e4)).with_rotation(face).with_scale(Vec3::ZERO),
             DespawnOnExit(AppState::Playing),
         ));
     }
@@ -101,9 +107,10 @@ fn star_mesh() -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
 }
 
-/// Wraps `p` into the box of `size` centred on `center`.
-fn wrap(p: Vec3, center: Vec3, size: Vec3) -> Vec3 {
-    center + (p - center + size / 2.0).rem_euclid(size) - size / 2.0
+/// Moves a place in the snow box (coordinates 0 to 1) by `motion` metres, in a box of `size`,
+/// wrapping round its sides.
+fn drift(at: Vec3, motion: Vec3, size: Vec3) -> Vec3 {
+    (at + motion / size).rem_euclid(Vec3::ONE)
 }
 
 /// The camera, as the snowfall reads it.
@@ -112,26 +119,29 @@ type CameraView<'w, 's> = Single<'w, 's, (&'static Transform, &'static Projectio
 fn fall(
     time: Res<Time>,
     camera: CameraView,
-    mut flakes: Query<(&Flake, &mut Transform)>,
+    mut flakes: Query<(&mut Flake, &mut Transform)>,
 ) {
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
     let (camera, projection) = *camera;
     let focus = camera::focus(camera);
-    // Flakes keep about the same size on screen when the view zooms in (probing, digging).
-    let zoom = match projection {
+    let view = match projection {
         Projection::Orthographic(o) => match o.scaling_mode {
             bevy::camera::ScalingMode::FixedVertical { viewport_height } => viewport_height / camera::VIEW_WALK,
             _ => 1.0,
         },
         _ => 1.0,
-    }
-    .clamp(0.25, 1.0);
-    for (flake, mut transform) in &mut flakes {
+    };
+    // Flakes keep about the same size on screen when the view zooms in (probing, digging); the
+    // box widens with wider views.
+    let zoom = view.clamp(0.25, 1.0);
+    let size = SNOW_BOX * view.max(1.0);
+    for (mut flake, mut transform) in &mut flakes {
         // Falling, swaying, and carried a little by a breeze across the slope.
         let sway = (t * 0.8 + flake.phase).sin() * 0.35;
         let motion = Vec3::new(0.35 + sway, -flake.speed, 0.1 * (t * 0.5 + flake.phase).cos());
-        transform.translation = wrap(transform.translation + motion * dt, focus, SNOW_BOX);
+        flake.at = drift(flake.at, motion * dt, size);
+        transform.translation = focus + (flake.at - 0.5) * size;
         transform.scale = Vec3::splat(flake.size * zoom);
     }
 }
@@ -167,14 +177,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wrapping_keeps_points_in_the_box() {
-        let center = Vec3::new(10.0, -5.0, 40.0);
-        for p in [Vec3::new(100.0, 3.0, -7.0), Vec3::new(10.0, -5.0, 40.0), Vec3::new(-60.0, 90.0, 41.0)] {
-            let w = wrap(p, center, SNOW_BOX);
-            assert!(((w - center).abs() - SNOW_BOX / 2.0).max_element() <= 1e-3, "{w}");
-            // Moved by whole box sizes only.
-            let steps = (w - p) / SNOW_BOX;
-            assert!((steps - steps.round()).abs().max_element() < 1e-3);
+    fn drifting_wraps_round_the_box() {
+        for (at, motion) in [(Vec3::splat(0.5), Vec3::new(30.0, -20.0, 0.0)), (Vec3::new(0.01, 0.99, 0.5), Vec3::new(-1.0, 1.0, 600.0))] {
+            let d = drift(at, motion, SNOW_BOX);
+            assert!(d.cmpge(Vec3::ZERO).all() && d.cmplt(Vec3::ONE).all(), "{d}");
+            // Moved by the motion, give or take whole boxes.
+            let steps = (d - at) * SNOW_BOX - motion;
+            let whole = steps / SNOW_BOX;
+            assert!((whole - whole.round()).abs().max_element() < 1e-3, "{whole}");
         }
     }
 }

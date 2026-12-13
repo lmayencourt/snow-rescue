@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 
 use bevy::{asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology};
 
-use super::{AppState, player::Player, rescue::Rescue};
+use super::{AppState, look::{self, LookMaterials}, player::Player, rescue::Rescue};
 use crate::sim::terrain;
 
 /// Height of the marks above the analytic surface, so the terrain mesh (a 1 m grid) never
@@ -99,7 +99,13 @@ fn on_snow(p: Vec2, yaw: f32) -> Transform {
     Transform::from_xyz(p.x, terrain::height(p.x, p.y) + LIFT, p.y).with_rotation(tilt * Quat::from_rotation_y(yaw))
 }
 
-fn spawn_marks(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, assets: Res<TraceAssets>, rescue: Res<Rescue>) {
+fn spawn_marks(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    assets: Res<TraceAssets>,
+    look: Res<LookMaterials>,
+    rescue: Res<Rescue>,
+) {
     commands.spawn((
         Shadow,
         Mesh3d(meshes.add(disc(Vec2::new(0.42, 0.36), SHADOW, 0.0))),
@@ -113,12 +119,54 @@ fn spawn_marks(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, assets:
     let start = rescue.scenario.start;
     let top = Vec2::new(start.x * 0.5 + 12.0, terrain::TERRAIN_MIN_Z + 6.0);
     let lost = Vec2::new(rescue.scenario.body.center.x.clamp(-20.0, 20.0), terrain::DEBRIS_MIN_Z + 1.0);
-    for (end, turns, phase) in [(start, 5.0, 0.0), (lost, 6.0, 1.3)] {
+    // The rescuer's track ends where they took their skis off, next to the start.
+    let skis = start + SKIS_FROM_START;
+    for (end, turns, phase) in [(skis, 5.0, 0.0), (lost, 6.0, 1.3)] {
         commands.spawn((
             Mesh3d(meshes.add(ski_track(top, end, turns, phase))),
             MeshMaterial3d(assets.material.clone()),
             DespawnOnExit(AppState::Playing),
         ));
+    }
+    spawn_skis(&mut commands, &mut meshes, &look, skis);
+}
+
+/// Where the rescuer left their skis, from the start: a little uphill and to the side, at the
+/// end of their tracks.
+const SKIS_FROM_START: Vec2 = Vec2::new(1.1, -0.9);
+
+/// The rescuer's skis and poles, taken off and planted upright in the snow, as you do before
+/// a search: tails in the snow, the two skis leaning together, the poles beside them.
+fn spawn_skis(commands: &mut Commands, meshes: &mut Assets<Mesh>, look: &LookMaterials, at: Vec2) {
+    let ground = terrain::height(at.x, at.y);
+    let mut part = |shape: Mesh, color: Color, rotation: Quat, position: Vec3| {
+        commands.spawn((
+            look::object(meshes.add(look::mesh(shape, color, rotation)), look),
+            Transform::from_translation(position).with_rotation(rotation),
+            DespawnOnExit(AppState::Playing),
+        ));
+    };
+    let topsheet = Color::srgb(0.95, 0.85, 0.15);
+    let base = Color::srgb(0.12, 0.12, 0.16);
+    let binding = Color::srgb(0.2, 0.2, 0.25);
+    // Planted about 0.3 m deep, leaning back a little and against each other.
+    for side in [-1.0_f32, 1.0] {
+        let rotation = Quat::from_rotation_z(-0.07 * side) * Quat::from_rotation_x(0.12);
+        let foot = Vec3::new(at.x + 0.07 * side, ground - 0.3, at.y);
+        let up = rotation * Vec3::Y;
+        // The ski (1.7 m), its yellow top sheet facing the slope below, and its binding.
+        part(Cuboid::new(0.085, 1.7, 0.03).into(), topsheet, rotation, foot + up * 0.85);
+        part(Cuboid::new(0.087, 1.7, 0.008).into(), base, rotation, foot + up * 0.85 + rotation * Vec3::new(0.0, 0.0, -0.018));
+        part(Cuboid::new(0.09, 0.3, 0.06).into(), binding, rotation, foot + up * 0.95 + rotation * Vec3::new(0.0, 0.0, 0.03));
+    }
+    // Poles, planted beside the skis, with their baskets and grips.
+    for (dx, lean) in [(0.32_f32, 0.1_f32), (0.42, -0.06)] {
+        let rotation = Quat::from_rotation_z(lean) * Quat::from_rotation_x(-0.05);
+        let foot = Vec3::new(at.x + dx, ground - 0.15, at.y + 0.1);
+        let up = rotation * Vec3::Y;
+        part(Cylinder::new(0.011, 1.25).into(), Color::srgb(0.75, 0.77, 0.82), rotation, foot + up * 0.625);
+        part(Cylinder::new(0.05, 0.012).mesh().resolution(8).into(), base, rotation, foot + up * 0.22);
+        part(Cylinder::new(0.022, 0.14).into(), base, rotation, foot + up * 1.2);
     }
 }
 

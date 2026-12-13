@@ -108,8 +108,8 @@ fn spawn_player(
     let yellow = Color::srgb(0.98, 0.85, 0.15);
     let transceiver = meshes.add(look::mesh(Cuboid::new(0.09, 0.14, 0.035), yellow, Quat::IDENTITY));
     let p = figure::parts(LEG_SEGMENT, ARM_SEGMENT);
-    let [hips, thigh, shin, boot, torso, head, beanie, bobble, goggles, pack, upper_arm, forearm, mitten] =
-        [p.hips, p.thigh, p.shin, p.boot, p.torso, p.head, p.beanie, p.bobble, p.goggles, p.pack, p.upper_arm, p.forearm, p.mitten]
+    let [hips, thigh, shin, boot, torso, head, beanie, bobble, goggles, pack, upper_arm, forearm, mitten, shoulder_cap, elbow_cap, knee_cap] =
+        [p.hips, p.thigh, p.shin, p.boot, p.torso, p.head, p.beanie, p.bobble, p.goggles, p.pack, p.upper_arm, p.forearm, p.mitten, p.shoulder, p.elbow, p.knee]
             .map(|mesh| meshes.add(mesh));
     // Parts are built in the frames of their joints.
     let here = Transform::default();
@@ -132,6 +132,7 @@ fn spawn_player(
                     pelvis.spawn(joint(Joint::Hip(side), 0.1 * side, -0.04)).with_children(|hip| {
                         look::spawn(hip, thigh.clone(), &look, here);
                         hip.spawn(joint(Joint::Knee(side), 0.0, -LEG_SEGMENT)).with_children(|knee| {
+                            look::spawn(knee, knee_cap.clone(), &look, here);
                             look::spawn(knee, shin.clone(), &look, here);
                             // Toes forward (-z).
                             look::spawn(knee, boot.clone(), &look, here);
@@ -146,9 +147,12 @@ fn spawn_player(
                     }
 
                     for side in [-1.0, 1.0] {
-                        body.spawn(joint(Joint::Shoulder(side), 0.25 * side, 0.47)).with_children(|shoulder| {
+                        let at = SHOULDER_AT;
+                        body.spawn(joint(Joint::Shoulder(side), at.x * side, at.y)).with_children(|shoulder| {
+                            look::spawn(shoulder, shoulder_cap.clone(), &look, here);
                             look::spawn(shoulder, upper_arm.clone(), &look, here);
                             shoulder.spawn(joint(Joint::Elbow(side), 0.0, -ARM_SEGMENT)).with_children(|elbow| {
+                                look::spawn(elbow, elbow_cap.clone(), &look, here);
                                 look::spawn(elbow, forearm.clone(), &look, here);
                                 look::spawn(elbow, mitten.clone(), &look, here);
                                 if side > 0.0 {
@@ -228,7 +232,7 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
 
 /// Position of the torso joint in the pelvis, and of the shoulders in the torso.
 pub(super) const TORSO_AT: Vec3 = Vec3::new(0.0, 0.05, 0.0);
-pub(super) const SHOULDER_AT: Vec3 = Vec3::new(0.25, 0.47, 0.0);
+pub(super) const SHOULDER_AT: Vec3 = Vec3::new(0.23, 0.47, 0.0);
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn animate_player(

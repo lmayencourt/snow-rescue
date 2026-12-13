@@ -138,6 +138,11 @@ pub struct Parts {
     pub upper_arm: Mesh,
     pub forearm: Mesh,
     pub mitten: Mesh,
+    /// Round caps centred on the shoulder, elbow and knee joints, so the limbs stay joined to
+    /// the body and to each other however they turn.
+    pub shoulder: Mesh,
+    pub elbow: Mesh,
+    pub knee: Mesh,
 }
 
 /// Builds the parts. `leg` and `arm` are the lengths of a leg and an arm segment.
@@ -239,6 +244,9 @@ pub fn parts(leg: f32, arm: f32) -> Parts {
             ],
             8,
         ),
+        shoulder: loft(&ellipsoid(Vec3::ZERO, Vec3::new(0.085, 0.08, 0.085), 5, JACKET), 9),
+        elbow: loft(&ellipsoid(Vec3::ZERO, Vec3::splat(0.058), 4, JACKET), 8),
+        knee: loft(&ellipsoid(Vec3::ZERO, Vec3::splat(0.068), 4, PANTS), 8),
         // A mitten round the hand at the end of the forearm.
         mitten: loft(
             &[

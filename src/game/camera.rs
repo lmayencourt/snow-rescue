@@ -6,9 +6,8 @@
 //! turns. The controls and the transceiver arrow work in screen directions (`screen_to_ground`).
 //! The view zooms in for probing and digging.
 //!
-//! A scenario opens on an overview of the whole avalanche (its size, which way it ran, where the
-//! rescuer stands), then after a few seconds (or at the rescuer's first step) the camera glides
-//! down to the rescuer.
+//! A scenario opens with the camera gliding from the menu's view of the avalanche down to the
+//! rescuer, eased in and out (after the debrief, from a view of the whole avalanche).
 
 use bevy::{
     camera::ScalingMode,
@@ -20,7 +19,7 @@ use bevy::{
 
 use super::{
     AppState, SKY,
-    input::{Controls, Joystick},
+    input::Joystick,
     rescue::{Rescue, Tool},
 };
 use crate::sim::terrain;
@@ -36,10 +35,8 @@ pub const DEBRIEF_PANEL_WIDTH: f32 = 0.42;
 pub fn plugin(app: &mut App) {
     app.add_systems(Startup, spawn_camera)
         .add_systems(OnEnter(AppState::Title), isometric)
-        .add_systems(OnEnter(AppState::Playing), isometric)
-        .add_systems(OnEnter(AppState::Playing), |mut commands: Commands| {
-            commands.insert_resource(Intro { overview: OVERVIEW_SECONDS, snap: true });
-        })
+        // Note where the camera is before switching it to the playing view.
+        .add_systems(OnEnter(AppState::Playing), (start_glide.after(super::rescue::setup), isometric).chain())
         .add_systems(OnEnter(AppState::Debrief), top_down)
         .add_systems(Update, title_view.run_if(in_state(AppState::Title)))
         .add_systems(
@@ -65,15 +62,53 @@ fn spawn_camera(mut commands: Commands) {
     ));
 }
 
-/// How long a scenario shows the whole avalanche before moving to the rescuer.
-const OVERVIEW_SECONDS: f32 = 3.0;
+/// How long the glide from the menu view down to the rescuer takes at the start of a scenario,
+/// starting at once when PLAY is pressed.
+const GLIDE_SECONDS: f32 = 1.8;
+/// The glide moves on by at most this much per frame: the first frames of a scenario are slow
+/// (everything is spawned, the GPU prepares new shaders), and must not make it jump.
+const MAX_STEP: f32 = 1.0 / 30.0;
 
-/// Start of a scenario: seconds left showing the whole avalanche, and whether the camera should
-/// jump to its place this frame instead of moving there.
+/// Start of a scenario: where the glide to the rescuer starts (camera target and view height),
+/// and the glide's progress (0 to 1).
 #[derive(Resource)]
 struct Intro {
-    overview: f32,
-    snap: bool,
+    from: (Vec3, f32),
+    glide: f32,
+}
+
+impl Intro {
+    fn new(from: (Vec3, f32)) -> Self {
+        Self { from, glide: 0.0 }
+    }
+
+    /// Moves the glide on by a frame of `dt` seconds.
+    fn advance(&mut self, dt: f32) {
+        self.glide = (self.glide + dt.min(MAX_STEP) / GLIDE_SECONDS).min(1.0);
+    }
+}
+
+/// Starts the glide to the rescuer from where the camera is: the menu's view of the mountain
+/// (same angle as the game). After the debrief's map, seen from above, it starts from a view of
+/// the whole avalanche instead.
+fn start_glide(
+    mut commands: Commands,
+    rescue: Res<Rescue>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<(&Transform, &Projection), With<MainCamera>>,
+) {
+    let (transform, projection) = camera.into_inner();
+    let current = match projection {
+        Projection::Orthographic(OrthographicProjection { scaling_mode: ScalingMode::FixedVertical { viewport_height }, .. })
+            if transform.forward().dot(iso_look()) > 0.999 =>
+        {
+            Some((focus(transform), *viewport_height))
+        }
+        _ => None,
+    };
+    let aspect = window.width() / window.height().max(1.0);
+    let from = current.unwrap_or_else(|| frame(&overview_points(rescue.scenario.start), aspect));
+    commands.insert_resource(Intro::new(from));
 }
 
 /// Horizontal direction the camera looks along while playing (x, z): diagonally uphill.
@@ -193,7 +228,7 @@ fn frame(points: &[Vec3], aspect: f32) -> (Vec3, f32) {
     (right * mid.x + up * mid.y + look * depth, size.y.max(size.x / aspect.max(0.1)) * 1.15)
 }
 
-/// What the overview shows: the debris area and the rescuer at the start.
+/// A view of the whole avalanche: the debris area and the rescuer at the start.
 fn overview_points(start: Vec2) -> Vec<Vec3> {
     let ground = |x: f32, z: f32| Vec3::new(x, terrain::height(x, z), z);
     let mut points = Vec::new();
@@ -206,28 +241,17 @@ fn overview_points(start: Vec2) -> Vec<Vec3> {
     points
 }
 
-#[allow(clippy::too_many_arguments)]
 fn follow_player(
     time: Res<Time>,
     rescue: Res<Rescue>,
-    controls: Res<Controls>,
     joystick: Res<Joystick>,
     mut intro: ResMut<Intro>,
-    window: Single<&Window, With<PrimaryWindow>>,
     player: Single<&Transform, (With<super::player::Player>, Without<MainCamera>)>,
     camera: Single<(&mut Transform, &mut Projection), With<MainCamera>>,
 ) {
     let (mut camera, mut projection) = camera.into_inner();
-    // The overview ends after a few seconds, or as soon as the rescuer moves (or does anything
-    // else than switching the transceiver on).
-    intro.overview -= time.delta_secs();
-    if controls.axis.length() > 0.1 || rescue.tool != Tool::Transceiver || rescue.is_over() {
-        intro.overview = 0.0;
-    }
-    let (target, view) = if intro.overview > 0.0 {
-        let aspect = window.width() / window.height().max(1.0);
-        frame(&overview_points(rescue.scenario.start), aspect)
-    } else {
+    let dt = time.delta_secs();
+    let follow = {
         let mut target = player.translation;
         let view = match (rescue.tool, rescue.probe_center) {
             // Centred on the probing grid.
@@ -251,14 +275,18 @@ fn follow_player(
         // Aim at the rescuer's waist.
         (target + Vec3::Y * 0.8, view)
     };
+    // During the opening glide the camera is placed exactly; afterwards it follows smoothly.
+    let opening = intro.glide < 1.0;
+    let (target, view) = if opening {
+        intro.advance(dt);
+        glide(intro.from, follow, intro.glide)
+    } else {
+        follow
+    };
     let look = iso_look();
     let eye = target - look * ISO_DISTANCE;
 
-    // Jump there at the start of a scenario, then move smoothly: from the overview, the zoom
-    // takes a second or two, so the rescuer is followed down from the whole avalanche.
-    let snap = std::mem::take(&mut intro.snap);
-    let dt = time.delta_secs();
-    let ease = |rate: f32| if snap { 1.0 } else { 1.0 - (-rate * dt).exp() };
+    let ease = |rate: f32| if opening { 1.0 } else { 1.0 - (-rate * dt).exp() };
     camera.translation = camera.translation.lerp(eye, ease(4.0));
     camera.look_to(look, Vec3::Y);
     if let Projection::Orthographic(ortho) = &mut *projection
@@ -266,6 +294,20 @@ fn follow_player(
     {
         *viewport_height += (view - *viewport_height) * ease(2.5);
     }
+}
+
+/// The camera (target, view height) at `t` (0 to 1) of the glide from `from` to `to`, a zoom
+/// onto the rescuer at `to`: gently eased in and out, zooming at an even pace (the view height
+/// changes by the same factor each moment), and the rescuer moving in a straight line from
+/// their place in the overview to the middle of the screen, never swerving outwards first.
+fn glide(from: (Vec3, f32), to: (Vec3, f32), t: f32) -> (Vec3, f32) {
+    let t = t.clamp(0.0, 1.0);
+    let s = t * t * t * (t * (6.0 * t - 15.0) + 10.0);
+    let view = (from.1.ln() + (to.1.ln() - from.1.ln()) * s).exp();
+    // The rescuer's offset from the middle of the screen is (to - target) / view: make it shrink
+    // steadily, (1 - s) times its size in the overview.
+    let target = to.0 + (from.0 - to.0) * ((1.0 - s) * view / from.1);
+    (target, view)
 }
 
 fn frame_map(
@@ -296,6 +338,49 @@ mod tests {
             let stick = Vec2::new(a.sin(), a.cos());
             assert!((screen_angle(screen_to_ground(stick)) - a).abs() < 1e-4, "{a}");
         }
+    }
+
+    #[test]
+    fn glide_eases_from_the_overview_to_the_rescuer() {
+        let (from, to) = ((Vec3::new(0.0, 10.0, 50.0), 120.0), (Vec3::new(4.0, 0.0, -3.0), VIEW_WALK));
+        let (start, end) = (glide(from, to, 0.0), glide(from, to, 1.0));
+        assert!(start.0.distance(from.0) < 1e-4 && (start.1 - from.1).abs() < 1e-3);
+        assert!(end.0.distance(to.0) < 1e-4 && (end.1 - to.1).abs() < 1e-3);
+        // Smooth: it starts slowly, and halfway the zoom is the geometric mean.
+        let early = glide(from, to, 0.05);
+        assert!(early.0.distance(from.0) < 0.02 * from.0.distance(to.0));
+        assert!((glide(from, to, 0.5).1 - (from.1 * to.1).sqrt()).abs() < 1e-2);
+        // The rescuer heads straight for the middle of the screen: their offset on the screen
+        // keeps its direction and only ever shrinks.
+        let offset = |t: f32| {
+            let (target, view) = glide(from, to, t);
+            (to.0 - target) / view
+        };
+        let first = offset(0.0);
+        let mut last = first.length();
+        for i in 1..=50 {
+            let o = offset(i as f32 / 50.0);
+            assert!(o.length() <= last + 1e-6, "swerves out at {i}");
+            assert!(o.length() < 1e-6 || o.normalize().dot(first.normalize()) > 0.9999);
+            last = o.length();
+        }
+    }
+
+    #[test]
+    fn opening_glides_at_once_without_jumps() {
+        let mut intro = Intro::new((Vec3::ZERO, 60.0));
+        // It starts moving on the first frame, and a slow frame moves it on by no more than a
+        // normal frame would.
+        intro.advance(0.25);
+        assert!(intro.glide > 0.0);
+        assert!(intro.glide <= MAX_STEP / GLIDE_SECONDS + 1e-6);
+        // At 60 frames a second it lasts the glide's length.
+        let mut frames = 1;
+        while intro.glide < 1.0 {
+            intro.advance(1.0 / 60.0);
+            frames += 1;
+        }
+        assert!((frames as f32 / 60.0 - GLIDE_SECONDS).abs() < 0.05, "{frames}");
     }
 
     #[test]

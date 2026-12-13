@@ -77,6 +77,16 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
       tests keep both hands in reach and in front of the body along the whole stroke
 - [x] Debrief panel scrolls on short screens (drag, wheel or its scroll bar), PLAY AGAIN and
       MENU always in view
+- [x] Opening: no overview any more (the menu already shows the avalanche); the camera glides
+      from the menu's view down to the rescuer in 1.8 s, eased, at an even zoom pace, the
+      rescuer moving straight to the middle of the screen (after the debrief, from a view of
+      the whole avalanche); it starts as soon as PLAY is pressed and steps at most 1/30 s a
+      frame, so a slow first frame can't make it jump; the snowfall box grows with the view so
+      no flakes pop in at its edges while it glides
+- [x] Arms joined to the body: round caps on the shoulder, elbow and knee joints, shoulders a
+      little closer in
+- [x] The rescuer's skis and poles planted upright in the snow at the end of their ski track,
+      beside the start
 - [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade them if it
       bothers in play
 
