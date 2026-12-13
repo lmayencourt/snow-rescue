@@ -165,7 +165,8 @@ pub struct RescueAssets {
     arrow_head: Handle<Mesh>,
     arrow_shaft: Handle<Mesh>,
     hole_mat: Handle<StandardMaterial>,
-    pile: Handle<Mesh>,
+    /// Shapes of the snow chunks thrown off the shovel.
+    chunks: Vec<Handle<Mesh>>,
     snow_mat: Handle<StandardMaterial>,
     victim: Handle<Mesh>,
     victim_mat: Handle<StandardMaterial>,
@@ -181,7 +182,12 @@ struct MarkerFlag;
 struct DigHole;
 
 #[derive(Component)]
-struct SnowPile;
+struct PileChunk {
+    from: Vec3,
+    to: Vec3,
+    /// Flight from the shovel to the pile, 0 to 1.
+    flight: f32,
+}
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Seed>()
@@ -221,7 +227,17 @@ fn load_assets(
         // Baked objects (see `look`): colours and light are in the meshes.
         // The hole: deep blue shade on the snow, coloured by its vertices, soft at the rim.
         hole_mat: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, alpha_mode: AlphaMode::Blend, ..default() }),
-        pile: meshes.add(look::mesh(Sphere::new(1.0).mesh().ico(1).unwrap(), Color::srgb(0.95, 0.97, 1.0), Quat::IDENTITY)),
+        chunks: {
+            let mut rng = Rng::new(9);
+            (0..6)
+                .map(|_| {
+                    let half = Vec3::new(1.0, rng.range(0.6, 0.8), rng.range(0.7, 0.95));
+                    let yaw = rng.range(0.0, std::f32::consts::TAU);
+                    let rotation = rocks::tilted(&mut rng, yaw, 0.4);
+                    meshes.add(rocks::lump(&mut rng, rocks::Material::Slab, half, rotation))
+                })
+                .collect()
+        },
         snow_mat: look.surface.clone(),
         victim: meshes.add(look::mesh(
             Capsule3d::new(0.25, 1.2),
@@ -486,7 +502,6 @@ fn handle_actions(
                             cooldown: 0.0,
                             last_stroke: None,
                         });
-                        spawn_hole(&mut commands, &assets, pos, probe_at);
                     }
                     Some(dig) => {
                         if dig.cooldown > 0.0 {
@@ -599,17 +614,19 @@ fn hole_mesh(start: Vec2, probe_at: Vec2, progress: f32) -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
-fn spawn_hole(commands: &mut Commands, assets: &RescueAssets, start: Vec2, probe_at: Vec2) {
-    // The hole itself is made by `update_dig`, which reshapes it as it grows.
-    // Snow is moved aside, downhill of the hole.
-    let side = Vec2::new(if start.x >= probe_at.x { 1.6 } else { -1.6 }, 0.8);
-    commands.spawn((
-        SnowPile,
-        Mesh3d(assets.pile.clone()),
-        MeshMaterial3d(assets.snow_mat.clone()),
-        Transform::from_translation(surface(start + side)).with_scale(Vec3::splat(0.01)),
-        DespawnOnExit(AppState::Playing),
-    ));
+/// Where a chunk thrown off the shovel lands, and from where: snow goes to a mound to the right
+/// of the rescuer and a little behind, growing with each stroke (`thrown` so far).
+fn pile_throw(rng: &mut Rng, start: Vec2, along: Vec2, thrown: usize, size: f32) -> (Vec3, Vec3) {
+    let right = along.perp();
+    let center = start + right * 1.1 - along * 0.4;
+    let n = thrown as f32;
+    let radius = 0.3 + 0.08 * n.sqrt();
+    let r = radius * rng.next_f32().sqrt();
+    let p = center + Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU)) * r;
+    let mound = 0.09 * n.sqrt() * (1.0 - (r / radius).powi(2));
+    let to = surface(p) + Vec3::Y * (mound + size * 0.3);
+    let blade = start + along * 0.5 + right * 0.35;
+    (surface(blade) + Vec3::Y * 0.9, to)
 }
 
 fn update_transceiver(time: Res<Time>, mut rescue: ResMut<Rescue>, player: Single<(&Transform, &Player)>) {
@@ -659,8 +676,8 @@ fn update_dig(
     time: Res<Time>,
     mut rescue: ResMut<Rescue>,
     hole: Query<&Mesh3d, With<DigHole>>,
-    mut pile: Query<&mut Transform, With<SnowPile>>,
-    mut chunks: Query<(&Transform, &mut Visibility), (With<super::world::DebrisChunk>, Without<SnowPile>)>,
+    mut pile: Query<(&mut PileChunk, &mut Transform)>,
+    mut chunks: Query<(&Transform, &mut Visibility), (With<super::world::DebrisChunk>, Without<PileChunk>)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut commands: Commands,
     assets: Res<RescueAssets>,
@@ -670,8 +687,14 @@ fn update_dig(
     let Some(dig) = &mut rescue.dig else { return };
     dig.elapsed += dt;
     dig.cooldown = (dig.cooldown - dt).max(0.0);
-    if let Some((_, age)) = &mut dig.last_stroke {
+    // The snow leaves the blade at this moment of the stroke.
+    let mut throw = None;
+    if let Some((good, age)) = &mut dig.last_stroke {
+        let before = *age;
         *age += dt;
+        if before < super::work::THROW_AT && *age >= super::work::THROW_AT {
+            throw = Some(*good);
+        }
     }
     let progress = dig.progress();
     let done = dig.work >= dig.needed;
@@ -705,8 +728,28 @@ fn update_dig(
             ));
         }
     }
-    for mut t in &mut pile {
-        t.scale = Vec3::new(1.2, 0.5, 1.0) * (0.2 + 1.2 * progress);
+    // Each stroke throws one chunk onto the pile: bigger for a good stroke.
+    let start = rescue.dig.as_ref().map_or(probe_at, |d| d.start);
+    if let Some(good) = throw {
+        let along = (probe_at - start).try_normalize().unwrap_or(Vec2::Y);
+        let size = if good { rescue.rng.range(0.16, 0.24) } else { rescue.rng.range(0.1, 0.15) };
+        let (from, to) = pile_throw(&mut rescue.rng, start, along, pile.iter().count(), size);
+        let mesh = assets.chunks[rescue.rng.next_u64() as usize % assets.chunks.len()].clone();
+        commands.spawn((
+            PileChunk { from, to, flight: 0.0 },
+            Mesh3d(mesh),
+            MeshMaterial3d(assets.snow_mat.clone()),
+            Transform::from_translation(from).with_scale(Vec3::splat(size)),
+            DespawnOnExit(AppState::Playing),
+        ));
+    }
+    // Chunks in the air fly in a short arc.
+    for (mut chunk, mut t) in &mut pile {
+        if chunk.flight < 1.0 {
+            chunk.flight = (chunk.flight + dt / 0.3).min(1.0);
+            let f = chunk.flight;
+            t.translation = chunk.from.lerp(chunk.to, f) + Vec3::Y * 0.4 * (f * std::f32::consts::PI).sin();
+        }
     }
 
     if done && !rescue.is_over() {

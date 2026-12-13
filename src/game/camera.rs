@@ -85,6 +85,8 @@ const ISO_DISTANCE: f32 = 80.0;
 /// Height of the view, metres: walking (a small figure on a big mountain), digging, probing.
 pub const VIEW_WALK: f32 = 28.0;
 const VIEW_DIG: f32 = 8.0;
+/// Height of the view next to the probe, before digging: close enough to pick the spot.
+const VIEW_NEAR_PROBE: f32 = 11.0;
 const VIEW_PROBE: f32 = 6.0;
 
 /// The ground direction (x, z) for a direction on the screen (`x` right, `y` up), of the same
@@ -230,6 +232,16 @@ fn follow_player(
                 VIEW_PROBE
             }
             _ if rescue.dig.is_some() => VIEW_DIG,
+            // After a probe hit, closing in on the probe to choose where to dig: zoom in gradually
+            // (fully within 4 m), framing the rescuer and the probe together.
+            (_, _) if let Some(hit) = rescue.probe_hit => {
+                let to_hit = Vec2::new(hit.x - target.x, hit.y - target.z);
+                let near = ((9.0 - to_hit.length()) / 5.0).clamp(0.0, 1.0);
+                let near = near * near * (3.0 - 2.0 * near);
+                let probe = Vec3::new(hit.x, terrain::height(hit.x, hit.y), hit.y);
+                target = target.lerp(probe, 0.35 * near);
+                VIEW_WALK + (VIEW_NEAR_PROBE - VIEW_WALK) * near
+            }
             _ => VIEW_WALK,
         };
         // Aim at the rescuer's waist.

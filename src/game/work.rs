@@ -50,6 +50,8 @@ const STRIKE_TIME: f32 = 0.7;
 const STRIKE_PAUSE: f32 = 0.35;
 /// Duration of a shovel stroke. Strokes can come every 0.4 s; a new one restarts it.
 const STROKE_TIME: f32 = 0.5;
+/// Seconds into a stroke when the snow leaves the blade (the `THROW` key pose).
+pub const THROW_AT: f32 = STROKE_TIME * 0.7;
 
 /// Animation state of the work, kept in the player.
 #[derive(Debug, Default)]
@@ -122,7 +124,7 @@ impl ShovelPose {
 const CARRY: ShovelPose = ShovelPose::new(Vec3::new(0.0, 1.2, 0.0), 0.35, 0.0, 0.0, 0.05, 0.0);
 const READY: ShovelPose = ShovelPose::new(Vec3::new(0.0, 0.82, -0.12), 0.6, 0.0, 0.2, 0.6, 0.0);
 const CHOP: ShovelPose = ShovelPose::new(Vec3::new(0.0, 0.72, -0.2), 0.95, 0.0, 0.24, 0.7, 0.0);
-const THROW: ShovelPose = ShovelPose::new(Vec3::new(0.0, 1.15, -0.15), 0.45, -0.9, 0.06, 0.1, -0.5);
+const THROW: ShovelPose = ShovelPose::new(Vec3::new(0.0, 1.15, -0.15), 0.45, -1.2, 0.06, 0.1, -0.75);
 
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);

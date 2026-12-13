@@ -249,17 +249,19 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                         height: percent(100),
                         ..default()
                     },
-                    BackgroundColor(GOOD.with_alpha(0.7)),
+                    BackgroundColor(GOOD.with_alpha(0.45)),
                     Pickable::IGNORE,
                 ));
                 bar.spawn((
-                    Node { position_type: PositionType::Absolute, left: percent(0), width: px(6), height: percent(100), ..default() },
+                    Node { position_type: PositionType::Absolute, left: percent(0), width: px(8), height: percent(100), ..default() },
                     BackgroundColor(TEXT),
                     Pickable::IGNORE,
                     DigCursor,
                 ));
             });
-            p.spawn((text("", 16.0, TEXT), DigFeedback));
+            // Room for the feedback is always kept, so the panel never changes size.
+            p.spawn((Node { height: px(22), align_items: AlignItems::Center, ..default() }, Pickable::IGNORE))
+                .with_child((text("", 16.0, TEXT), DigFeedback));
         });
 
         // Touch joystick.
@@ -340,7 +342,7 @@ fn hint(rescue: &Rescue) -> String {
                         click or tap the dots. Back to the transceiver: 1."
             .into(),
         Tool::Shovel => format!(
-            "Burial depth {depth:.1} m: start digging about {:.1} m downhill of the probe (1.5 × depth). \
+            "Burial depth {depth:.1} m: start digging about {:.1} m downhill of the probe (1.5 x depth). \
              Walk there, then press DIG.",
             dig::ideal_start_distance(depth)
         ),
@@ -481,7 +483,7 @@ fn update_dig_panel(
     rescue: Res<Rescue>,
     mut panel: Single<&mut Node, With<DigPanel>>,
     mut progress: Single<&mut Node, (With<DigProgress>, Without<DigPanel>)>,
-    mut cursor: Single<&mut Node, (With<DigCursor>, Without<DigPanel>, Without<DigProgress>)>,
+    cursor: Single<(&mut Node, &mut BackgroundColor), (With<DigCursor>, Without<DigPanel>, Without<DigProgress>)>,
     feedback: Single<(&mut Text, &mut TextColor), With<DigFeedback>>,
 ) {
     let Some(d) = &rescue.dig else {
@@ -490,7 +492,13 @@ fn update_dig_panel(
     };
     panel.display = Display::Flex;
     progress.width = percent(d.progress() * 100.0);
-    cursor.left = percent(dig::rhythm::cursor(d.elapsed) * 100.0 - 1.0);
+    // The cursor turns a vivid green while it is in the good zone: the moment to press DIG. The
+    // zone stays dim, so the cursor stands out on it.
+    let at = dig::rhythm::cursor(d.elapsed);
+    let good = dig::rhythm::is_good(at);
+    let (mut cursor, mut cursor_color) = cursor.into_inner();
+    cursor.left = percent(at * 100.0 - 1.0);
+    cursor_color.0 = if good { Color::srgb(0.3, 1.0, 0.4) } else { TEXT };
     let (mut text, mut color) = feedback.into_inner();
     match d.last_stroke {
         Some((true, age)) if age < 0.5 => {

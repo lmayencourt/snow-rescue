@@ -56,6 +56,10 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
       thicker at the toe, wavy outline with tongues at the toe (inside the rules' area); own
       0.5 m mesh stitched to the 1 m terrain; blotchy colour; ~450 snow chunks in clusters;
       blocks only on the deposit; dig hole follows the snow surface
+- [x] Dig feedback: each shovel stroke throws one snow chunk onto a mound beside and behind
+      the rescuer (bigger chunks for good strokes); dig panel keeps a fixed size (row reserved
+      for the stroke text); rhythm cursor turns green inside the good zone. After a probe hit
+      the camera zooms closer as the rescuer nears the probe (from 9 m, full within 4 m)
 - [ ] Check frame rate on a phone with the snowfall, sparkles and debris chunks (~1200 small
       meshes, ~125k terrain triangles)
 - [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade them if it
