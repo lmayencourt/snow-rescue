@@ -197,3 +197,25 @@ The rescue content (procedures, numbers, survival curve, debrief tips) is checke
 - **White Risk** (avalanche education platform by SLF and Suva): https://www.whiterisk.ch
 
 When a number or a procedure is used in the game, note the source next to it in this document.
+
+### Rescue technique check (December 2026)
+
+Each claim the game teaches (hints, messages, debrief), with what the sources say:
+
+| Claim in the game | Sources | Verdict |
+|---|---|---|
+| Signal search in strips about 40 m apart | Ortovox: strip width "generally between 20 and 40 meters", device specific, narrowed to 20 m with enough rescuers; Genswein & Schweizer (SLF): strip width is a property of each transceiver | Supported (upper end; fine with the game's 50 m range) |
+| Fine search from about 3 m, transceiver low over the snow, slowly | avalanche.org: fine search "within about 3 meters", "slow down to a crawl", move it "across the snow surface"; Ortovox: lower it to the snow by 3 m, kneel, about 25 to 30 cm/s | Supported (the game's slow walk, 0.8 m/s, is faster than real) |
+| Probe at right angles to the slope | Ortovox: "around 90 degrees to the snow surface"; ARVA and avyrescue.com: perpendicular to the slope | Supported |
+| Probe in a spiral outwards from the marker, 25 cm apart | avyrescue.com: no more than 25 cm apart, spiral proposed by Genswein (2002); BCA and Snow Magazine: concentric circles, 25 cm; Ortovox: 25 strikes in rings round the centre over about 2 m² | Supported (sources call the pattern a spiral, circles or rings) |
+| Leave the probe in place after a hit | Ortovox: "the probe should stay in place to serve as a marker" | Supported |
+| Start digging about 1.5 × the burial depth downhill of the probe | Ortovox: "one and a half times the burial depth downhill from the probe"; avalanche.org: one step downhill under 1 m, two steps deeper; Genswein & Eide (V-conveyor, teams): V as long as 2 × depth on flat ground, 1 × depth on steep slopes | Supported for a lone rescuer |
+| Move the snow aside, don't lift it out | avalanche.org: clear snow to the sides, then downhill; Ortovox: V-system for three, blocks moved aside when alone; Genswein & Eide (ISSW): strategy matters more as burials get deeper | Supported |
+
+Sources:
+- Ortovox Safety Academy, avalanche burial victims: https://www.ortovox.com/uk/safety-academy-lab-snow/04-avalanche-rescue/avalanche-burial-victims
+- avalanche.org encyclopedia, fine search: https://avalanche.org/avalanche-encyclopedia/human/companion-rescue/transceiver-search/fine-search/
+- avalanche.org encyclopedia, strategic shoveling: https://avalanche.org/avalanche-encyclopedia/human/companion-rescue/strategic-shoveling/
+- avyrescue.com, probing after a transceiver search: https://avyrescue.com/probing_transceiver.php
+- Genswein & Schweizer, search strip width (SLF): https://www.slf.ch/fileadmin/user_upload/WSL/Mitarbeitende/schweizj/Genswein_Schweizer_search_strip_width_ISSW2008.pdf
+- Genswein & Eide, the V-shaped snow conveyor belt (ISSW): https://arc.lib.montana.edu/snow-science/item/89

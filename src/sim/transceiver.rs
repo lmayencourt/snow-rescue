@@ -11,7 +11,8 @@
 
 use bevy::math::{Vec2, Vec3};
 
-/// Approximate receiving range of a digital transceiver, in metres (to verify against sources).
+/// Approximate receiving range of a digital transceiver, in metres: conservative (design.md §3.2
+/// and §13).
 pub const RECEIVE_RANGE: f32 = 50.0;
 /// Below this displayed distance the arrow disappears (fine search).
 pub const FINE_SEARCH_DISTANCE: f32 = 3.0;

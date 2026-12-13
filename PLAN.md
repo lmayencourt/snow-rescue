@@ -75,7 +75,9 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 ## M3 — Content checks
 - [x] Survival curve values checked against the sources (design.md §13); remove the TODO
 - [x] Transceiver range noted with source in design.md
-- [ ] Probe spacing (25 cm) and dig start (1.5 × depth): not on Wikipedia; check White Risk / Suva
+- [x] Probe spacing (25 cm), dig start (1.5 × depth) and the other rescue claims in the hints
+      and debrief checked against Ortovox, avalanche.org, avyrescue.com and Genswein's ISSW
+      papers: all supported (design.md §13)
 
 ## M4 — Web build
 - [x] `wasm32-unknown-unknown` release build compiles, with Bevy's `webgl2` and `web`
