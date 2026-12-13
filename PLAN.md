@@ -64,6 +64,9 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
       a step with a bench above it, faced with rows of snow-capped granite blocks, grey rock
       showing on the steep faces, boulders below; no trees on the faces
 - [x] Shovel carried across the body while walking, blade up at head height, arms reaching out
+- [x] Rounder rescuer (`figure.rs`): parts lofted from oval rings instead of boxes and plain
+      capsules: shaped jacket with hem, chest stripe and collar, tapered limbs, mountain boots,
+      mittens, beanie with bobble and goggles, rounded pack. Same joints and animation
 - [ ] Check frame rate on a phone with the snowfall, sparkles and debris chunks (~1200 small
       meshes, ~125k terrain triangles)
 - [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade them if it

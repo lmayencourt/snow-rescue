@@ -4,6 +4,7 @@ mod camera;
 mod debrief;
 #[cfg(not(target_arch = "wasm32"))]
 mod dev;
+mod figure;
 mod hud;
 mod input;
 mod look;

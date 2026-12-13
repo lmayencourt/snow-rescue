@@ -12,7 +12,7 @@ use std::f32::consts::{PI, TAU};
 use bevy::prelude::*;
 
 use super::{
-    AppState,
+    AppState, figure,
     input::Controls,
     rescue::{Rescue, Tool},
     look::{self, LookMaterials},
@@ -104,28 +104,14 @@ fn spawn_player(
 ) {
     let start = rescue.scenario.start;
 
-    let jacket = Color::srgb(0.15, 0.45, 0.75);
-    let pants = Color::srgb(0.18, 0.2, 0.3);
-    let skin = Color::srgb(0.95, 0.8, 0.7);
-    let beanie_red = Color::srgb(0.85, 0.2, 0.2);
-    let glove_grey = Color::srgb(0.15, 0.15, 0.2);
-    let boot_brown = Color::srgb(0.32, 0.2, 0.12);
-    let orange = Color::srgb(0.95, 0.55, 0.1);
     let yellow = Color::srgb(0.98, 0.85, 0.15);
-    let mut part = |shape: Mesh, color: Color| meshes.add(look::mesh(shape, color, Quat::IDENTITY));
-
-    let hips = part(Cuboid::new(0.32, 0.18, 0.22).into(), pants);
-    let thigh = part(Capsule3d::new(0.085, LEG_SEGMENT - 0.15).into(), pants);
-    let shin = part(Capsule3d::new(0.075, LEG_SEGMENT - 0.15).into(), pants);
-    let boot = part(Cuboid::new(0.15, 0.1, 0.27).into(), boot_brown);
-    let torso = part(Capsule3d::new(0.19, 0.26).into(), jacket);
-    let head = part(Sphere::new(0.15).mesh().uv(10, 7), skin);
-    let beanie = part(Sphere::new(0.16).mesh().uv(10, 7), beanie_red);
-    let pack = part(Cuboid::new(0.36, 0.44, 0.2).into(), orange);
-    let upper_arm = part(Capsule3d::new(0.065, ARM_SEGMENT - 0.12).into(), jacket);
-    let forearm = part(Capsule3d::new(0.06, ARM_SEGMENT - 0.14).into(), jacket);
-    let glove = part(Sphere::new(0.07).mesh().uv(8, 6), glove_grey);
-    let transceiver = part(Cuboid::new(0.09, 0.14, 0.035).into(), yellow);
+    let transceiver = meshes.add(look::mesh(Cuboid::new(0.09, 0.14, 0.035), yellow, Quat::IDENTITY));
+    let p = figure::parts(LEG_SEGMENT, ARM_SEGMENT);
+    let [hips, thigh, shin, boot, torso, head, beanie, bobble, goggles, pack, upper_arm, forearm, mitten] =
+        [p.hips, p.thigh, p.shin, p.boot, p.torso, p.head, p.beanie, p.bobble, p.goggles, p.pack, p.upper_arm, p.forearm, p.mitten]
+            .map(|mesh| meshes.add(mesh));
+    // Parts are built in the frames of their joints.
+    let here = Transform::default();
 
     let joint = |joint: Joint, x: f32, y: f32| (joint, Transform::from_xyz(x, y, 0.0), Visibility::default());
 
@@ -138,39 +124,32 @@ fn spawn_player(
         ))
         .with_children(|root| {
             root.spawn(joint(Joint::Pelvis, 0.0, PELVIS_Y)).with_children(|pelvis| {
-                look::spawn(pelvis, hips, &look, Transform::from_xyz(0.0, -0.02, 0.0));
+                look::spawn(pelvis, hips, &look, here);
                 work::spawn_tools(pelvis, &mut meshes, &look);
 
                 for side in [-1.0, 1.0] {
                     pelvis.spawn(joint(Joint::Hip(side), 0.1 * side, -0.04)).with_children(|hip| {
-                        let mid = Transform::from_xyz(0.0, -LEG_SEGMENT / 2.0, 0.0);
-                        look::spawn(hip, thigh.clone(), &look, mid);
+                        look::spawn(hip, thigh.clone(), &look, here);
                         hip.spawn(joint(Joint::Knee(side), 0.0, -LEG_SEGMENT)).with_children(|knee| {
-                            look::spawn(knee, shin.clone(), &look, mid);
+                            look::spawn(knee, shin.clone(), &look, here);
                             // Toes forward (-z).
-                            let foot = Transform::from_xyz(0.0, -LEG_SEGMENT, -0.05);
-                            look::spawn(knee, boot.clone(), &look, foot);
+                            look::spawn(knee, boot.clone(), &look, here);
                         });
                     });
                 }
 
                 pelvis.spawn(joint(Joint::Torso, 0.0, 0.05)).with_children(|body| {
-                    look::spawn(body, torso, &look, Transform::from_xyz(0.0, 0.27, 0.0));
-                    look::spawn(body, head, &look, Transform::from_xyz(0.0, 0.72, 0.0));
-                    let cap = Transform::from_xyz(0.0, 0.77, 0.01).with_scale(Vec3::new(1.0, 0.7, 1.0));
-                    look::spawn(body, beanie, &look, cap);
-                    // Backpack on the back (+z).
-                    look::spawn(body, pack, &look, Transform::from_xyz(0.0, 0.3, 0.27));
+                    // Jacket, head with beanie and goggles, backpack on the back (+z).
+                    for part in [torso, head, beanie, bobble, goggles, pack] {
+                        look::spawn(body, part, &look, here);
+                    }
 
                     for side in [-1.0, 1.0] {
                         body.spawn(joint(Joint::Shoulder(side), 0.25 * side, 0.47)).with_children(|shoulder| {
-                            let upper = Transform::from_xyz(0.0, -ARM_SEGMENT / 2.0, 0.0);
-                            look::spawn(shoulder, upper_arm.clone(), &look, upper);
+                            look::spawn(shoulder, upper_arm.clone(), &look, here);
                             shoulder.spawn(joint(Joint::Elbow(side), 0.0, -ARM_SEGMENT)).with_children(|elbow| {
-                                let lower = Transform::from_xyz(0.0, -ARM_SEGMENT / 2.0 + 0.01, 0.0);
-                                look::spawn(elbow, forearm.clone(), &look, lower);
-                                let hand = Transform::from_xyz(0.0, -ARM_SEGMENT, 0.0);
-                                look::spawn(elbow, glove.clone(), &look, hand);
+                                look::spawn(elbow, forearm.clone(), &look, here);
+                                look::spawn(elbow, mitten.clone(), &look, here);
                                 if side > 0.0 {
                                     // Held in front of the palm, screen facing the rescuer.
                                     elbow
