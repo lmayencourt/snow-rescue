@@ -119,14 +119,15 @@ impl ShovelPose {
 }
 
 // Shovel key poses. Negative turns and twists face the right, where the snow is thrown.
-// The figure's arms are short for its height, so it bends well over the shovel, as a real
-// rescuer does. Both hands stay within reach along the whole stroke.
+// The rescuer bends well over the shovel, top hand at the right hip, lower hand out in front on
+// the left of the shaft: both hands stay in front of the body and within reach along the whole
+// stroke (see the tests).
 // Carried across the body while walking: grip low on the right, the shaft rising to the front
 // left with the blade up at head height, both arms reaching out to it so they show.
 const CARRY: ShovelPose = ShovelPose::new(Vec3::new(0.2, 0.98, -0.3), 2.43, 1.0, 0.0, 0.05, 0.0);
-const READY: ShovelPose = ShovelPose::new(Vec3::new(0.0, 0.82, -0.12), 0.6, 0.0, 0.2, 0.6, 0.0);
-const CHOP: ShovelPose = ShovelPose::new(Vec3::new(0.0, 0.72, -0.2), 0.95, 0.0, 0.24, 0.7, 0.0);
-const THROW: ShovelPose = ShovelPose::new(Vec3::new(0.0, 1.15, -0.15), 0.45, -1.2, 0.06, 0.1, -0.75);
+const READY: ShovelPose = ShovelPose::new(Vec3::new(0.15, 0.58, -0.28), 0.9, 0.7, 0.3, 0.75, 0.0);
+const CHOP: ShovelPose = ShovelPose::new(Vec3::new(0.15, 0.56, -0.3), 1.05, 0.6, 0.3, 0.8, 0.0);
+const THROW: ShovelPose = ShovelPose::new(Vec3::new(0.1, 1.0, -0.28), 0.5, -0.8, 0.1, 0.3, -0.6);
 
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -272,7 +273,8 @@ impl Work {
 }
 
 /// Rotations of the shoulder and elbow that put the hand on `hand`, given the shoulder's
-/// position: both in the torso's frame. The elbow bends forward, like a real one.
+/// position: both in the torso's frame. The elbow bends forward, like a real one, and points
+/// down and a little out (see `ELBOW_POLE`), never back behind the body.
 pub fn reach(shoulder: Vec3, hand: Vec3, segment: f32) -> (Quat, Quat) {
     let d = hand - shoulder;
     let length = d.length().clamp(0.05, 2.0 * segment - 1e-3);
@@ -281,11 +283,23 @@ pub fn reach(shoulder: Vec3, hand: Vec3, segment: f32) -> (Quat, Quat) {
     let forward = (-u.z).atan2(-u.y);
     let side = u.x.clamp(-1.0, 1.0).asin();
     let bend = (length / (2.0 * segment)).acos();
-    (
-        Quat::from_rotation_x(forward) * Quat::from_rotation_z(side) * Quat::from_rotation_x(-bend),
-        Quat::from_rotation_x(2.0 * bend),
-    )
+    let upper = Quat::from_rotation_x(forward) * Quat::from_rotation_z(side) * Quat::from_rotation_x(-bend);
+    // Turn the arm about the shoulder-hand line (the hand stays put) so the elbow points the way
+    // of the pole, on this arm's side.
+    let elbow = upper * Vec3::new(0.0, -segment, 0.0);
+    let pole = ELBOW_POLE * Vec3::new(shoulder.x.signum(), 1.0, 1.0);
+    let (e, p) = (elbow.reject_from_normalized(u), pole.reject_from_normalized(u));
+    let swivel = if e.length_squared() > 1e-8 && p.length_squared() > 1e-8 {
+        u.dot(e.cross(p)).atan2(e.dot(p))
+    } else {
+        0.0
+    };
+    (Quat::from_axis_angle(u, swivel) * upper, Quat::from_rotation_x(2.0 * bend))
 }
+
+/// Where a bent elbow points, for the right arm (mirrored for the left): mostly down, a little
+/// out to the side, as when holding a tool in front of the body.
+const ELBOW_POLE: Vec3 = Vec3::new(0.45, -1.0, 0.0);
 
 /// Spawns the held tools under the figure's pelvis. They start hidden.
 pub fn spawn_tools(pelvis: &mut ChildSpawnerCommands, meshes: &mut Assets<Mesh>, look: &LookMaterials) {
@@ -331,23 +345,50 @@ mod tests {
             let got = hand(shoulder, reach(shoulder, target, 0.3), 0.3);
             assert!(got.distance(target) < 1e-3, "{target} -> {got}");
         }
+        // The bent elbow points outwards (away from the body's middle), not back.
+        for (shoulder, target) in [(Vec3::new(0.25, 0.5, 0.0), Vec3::new(0.2, 0.25, -0.2)), (Vec3::new(-0.25, 0.5, 0.0), Vec3::new(-0.1, 0.2, -0.3))] {
+            let (s, _) = reach(shoulder, target, 0.3);
+            let elbow = s * Vec3::new(0.0, -0.3, 0.0);
+            assert!(elbow.x * shoulder.x.signum() > 0.05, "{shoulder}: elbow {elbow}");
+            assert!(elbow.z < 0.1, "{shoulder}: elbow {elbow} sticks out behind");
+        }
         // Out of reach: the arm points straight at it.
         let far = Vec3::new(0.25, 0.5, -2.0);
         let got = hand(shoulder, reach(shoulder, far, 0.3), 0.3);
         assert!(got.distance(Vec3::new(0.25, 0.5, -0.6)) < 1e-2, "{got}");
     }
 
-    #[test]
-    fn shovel_is_carried_high_within_reach() {
-        let p = CARRY;
+    /// The hands of a shovel pose (left, right) in the torso's frame, as `player` poses them.
+    fn hands_in_torso(p: ShovelPose) -> [Vec3; 2] {
+        use super::super::player::{PELVIS_Y, TORSO_AT};
         let rotation = Quat::from_rotation_y(p.turn) * Quat::from_rotation_x(p.tilt);
         let left = p.grip + rotation * Vec3::new(0.0, -LEFT_HAND, 0.0);
+        let torso = Quat::from_rotation_y(p.twist) * Quat::from_rotation_x(-p.lean);
+        [left, p.grip].map(|hand| torso.inverse() * (hand - Vec3::Y * (PELVIS_Y - p.dip) - TORSO_AT))
+    }
+
+    #[test]
+    fn both_hands_hold_the_shovel_in_front_of_the_body() {
+        use super::super::player::{ARM_SEGMENT, SHOULDER_AT};
+        let keys = [(0.0, READY), (0.35, CHOP), (0.7, THROW), (1.0, READY)];
+        let stroke = (0..=40).map(|i| keyframes(&keys, i as f32 / 40.0, ShovelPose::lerp));
+        for (i, pose) in std::iter::once(CARRY).chain(stroke).enumerate() {
+            for (hand, side) in hands_in_torso(pose).into_iter().zip([-1.0, 1.0]) {
+                let shoulder = SHOULDER_AT * Vec3::new(side, 1.0, 1.0);
+                // Within reach with a slightly bent elbow, and out in front of the jacket (its
+                // front is about 0.13 m ahead of the torso's axis), not buried in it.
+                assert!(hand.distance(shoulder) < 2.0 * ARM_SEGMENT - 0.01, "pose {i}, side {side}: {hand} out of reach");
+                assert!(hand.z < -0.15, "pose {i}, side {side}: {hand} inside the body");
+            }
+        }
+    }
+
+    #[test]
+    fn shovel_is_carried_high() {
+        let p = CARRY;
+        let rotation = Quat::from_rotation_y(p.turn) * Quat::from_rotation_x(p.tilt);
         let blade = p.grip + rotation * Vec3::new(0.0, -SHOVEL_LENGTH, 0.0);
-        // Shoulders of the standing figure, above its feet.
-        let shoulder = |side: f32| Vec3::new(0.25 * side, 1.41, 0.0);
-        assert!(left.distance(shoulder(-1.0)) < 0.58 && p.grip.distance(shoulder(1.0)) < 0.58);
-        // Hands out in front of the body; blade up at head height, in front and to the left.
-        assert!(left.z < -0.25 && p.grip.z < -0.25);
+        // Blade up at head height, in front and to the left.
         assert!(blade.y > 1.45 && blade.x < -0.1 && blade.z < -0.3, "{blade}");
     }
 

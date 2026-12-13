@@ -40,7 +40,10 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 - [x] Probing and shovelling animations (`src/game/work.rs`): the rescuer stays visible while
       probing, waits behind the grid and steps in for each strike; shovel strokes chop, lift and
       throw to the side. Probing camera pulled back and centred on the grid; dots a bit larger
-- [ ] Check the probing camera and dot size on a phone (dots are farther away than before)
+- [x] Probing on a phone (Galaxy Fold): taps land on an invisible pad over the grid and probe
+      the nearest spot not yet probed (30 cm reach), with a closer probing view (4.2 m) on touch
+      screens; the dev tour probes with a real pointer click. Confirmed much easier in play
+- [x] LOW toggle button for the transceiver-low slow walk (phones have no Shift key)
 - [x] Isometric camera: orthographic, fixed 30° view diagonally up the slope; zooms in for
       probing (6 m) and digging (8 m). Movement and the transceiver arrow in screen directions;
       the rescuer waits right of the probing grid
@@ -67,8 +70,13 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 - [x] Rounder rescuer (`figure.rs`): parts lofted from oval rings instead of boxes and plain
       capsules: shaped jacket with hem, chest stripe and collar, tapered limbs, mountain boots,
       mittens, beanie with bobble and goggles, rounded pack. Same joints and animation
-- [ ] Check frame rate on a phone with the snowfall, sparkles and debris chunks (~1200 small
-      meshes, ~125k terrain triangles)
+- [x] Frame rate on a phone: playable on a Galaxy Fold with snowfall, sparkles and debris chunks
+- [x] Shovelling arms: the top hand was buried in the jacket and its elbow stuck out behind the
+      pack. New key poses (top hand at the right hip, lower hand out in front), elbows point
+      down and out (`ELBOW_POLE` in `work::reach`), arm segments 0.34 m as on a real person;
+      tests keep both hands in reach and in front of the body along the whole stroke
+- [x] Debrief panel scrolls on short screens (drag, wheel or its scroll bar), PLAY AGAIN and
+      MENU always in view
 - [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade them if it
       bothers in play
 
@@ -85,14 +93,12 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 - [x] `trunk build --release` (trunk 0.22.2, as in CI) builds the site: wasm-opt needs the
       WebAssembly features rustc now enables by default (`data-wasm-opt-params` in index.html).
       Wasm after `wasm-opt -Oz` is 31 MB (9.8 MB gzipped)
-- [ ] First deploy: push to GitHub, set Settings → Pages → Source to "GitHub Actions", check
-      the game loads and plays on desktop and a phone; trim Bevy features if too slow to load
+- [x] First deploy on GitHub Pages: loads fast enough and plays on a phone (Galaxy Fold)
 - [x] README up to date (software-rendering fallback, `-j 2`)
 
 ## Status
-MVP feature list (design.md §10) is implemented and played through end to end with the dev
-tour. Not yet done: a real playtest with keyboard and touch (time scale, rhythm difficulty), and
-a check of the deployed web build on a phone.
+MVP feature list (design.md §10) is implemented, deployed on GitHub Pages and played on a phone.
+Not yet done: tuning from more playtests (time scale, rhythm difficulty, the three levels).
 
 ## M5 — Difficulty and obstacles (design.md §5)
 - [x] Easy / Normal / Hard on the title screen (buttons or 1/2/3; Enter repeats the last

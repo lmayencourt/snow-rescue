@@ -83,9 +83,10 @@ const TURN_SPEED: f32 = 12.0;
 const BODY_RADIUS: f32 = 0.35;
 
 /// Height of the hip joints above the feet when standing.
-const PELVIS_Y: f32 = 0.89;
+pub(super) const PELVIS_Y: f32 = 0.89;
 const LEG_SEGMENT: f32 = 0.4;
-const ARM_SEGMENT: f32 = 0.3;
+/// Upper arm and forearm: the hanging hands reach mid-thigh, as on a real person.
+pub(super) const ARM_SEGMENT: f32 = 0.34;
 /// Arms hang slightly away from the body.
 const ARM_SPREAD: f32 = 0.12;
 
@@ -226,8 +227,8 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
 }
 
 /// Position of the torso joint in the pelvis, and of the shoulders in the torso.
-const TORSO_AT: Vec3 = Vec3::new(0.0, 0.05, 0.0);
-const SHOULDER_AT: Vec3 = Vec3::new(0.25, 0.47, 0.0);
+pub(super) const TORSO_AT: Vec3 = Vec3::new(0.0, 0.05, 0.0);
+pub(super) const SHOULDER_AT: Vec3 = Vec3::new(0.25, 0.47, 0.0);
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn animate_player(
