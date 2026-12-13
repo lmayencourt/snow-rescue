@@ -1,5 +1,5 @@
-//! The rescuer: tank-style movement (turn + walk), so following the transceiver arrow is
-//! "turn until the arrow points up, then walk".
+//! The rescuer: walks the way the stick (or W/A/S/D) points on the screen, turning quickly to
+//! face where they go.
 //!
 //! The model is a small jointed figure (pelvis, torso, head, two-part arms and legs) animated
 //! procedurally from the actual speed: a careful walk when moving slowly, blending into a run at
@@ -74,7 +74,8 @@ struct HeldTransceiver;
 const WALK_SPEED: f32 = 3.6;
 const DEBRIS_SPEED: f32 = 2.7;
 const SLOW_SPEED: f32 = 0.8;
-const TURN_SPEED: f32 = 2.8;
+/// How fast the rescuer turns to face where they walk, rad/s.
+const TURN_SPEED: f32 = 12.0;
 /// Radius of the rescuer's footprint, for collisions with snow blocks.
 const BODY_RADIUS: f32 = 0.35;
 
@@ -205,10 +206,13 @@ pub fn move_player(
     player.gait.speed = 0.0;
     player.gait.turn = 0.0;
 
-    if rescue.can_move() {
-        // Turning right is clockwise seen from above.
-        let turn = -controls.axis.x * TURN_SPEED * if controls.slow { 0.6 } else { 1.0 };
-        player.yaw += turn * dt;
+    let heading = super::camera::screen_to_ground(controls.axis);
+    if rescue.can_move() && heading.length() > 0.05 {
+        // Turn towards where the stick points, the short way round.
+        let wanted = heading.x.atan2(heading.y);
+        let off = (wanted - player.yaw + PI).rem_euclid(TAU) - PI;
+        let turn = off.clamp(-TURN_SPEED * dt, TURN_SPEED * dt);
+        player.yaw += turn;
         let mut pos = Vec2::new(transform.translation.x, transform.translation.z);
         let before = pos;
         let speed = if controls.slow {
@@ -218,7 +222,7 @@ pub fn move_player(
         } else {
             WALK_SPEED
         };
-        pos += player.facing() * controls.axis.y * speed * dt;
+        pos += heading * speed * dt;
         pos.x = pos.x.clamp(terrain::TERRAIN_MIN_X + 5.0, terrain::TERRAIN_MAX_X - 5.0);
         pos.y = pos.y.clamp(terrain::TERRAIN_MIN_Z + 5.0, terrain::TERRAIN_MAX_Z - 5.0);
         // Walk around the snow blocks, sliding along their sides.
@@ -226,8 +230,8 @@ pub fn move_player(
         transform.translation = Vec3::new(pos.x, terrain::height(pos.x, pos.y), pos.y);
         if dt > 0.0 {
             // Actual motion, so the legs stop when blocked at the edge of the terrain.
-            player.gait.speed = (pos - before).dot(player.facing()) / dt;
-            player.gait.turn = turn;
+            player.gait.speed = (pos - before).length() / dt;
+            player.gait.turn = turn / dt;
         }
     }
     let facing = player.facing();

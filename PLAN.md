@@ -41,6 +41,11 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
       probing, waits behind the grid and steps in for each strike; shovel strokes chop, lift and
       throw to the side. Probing camera pulled back and centred on the grid; dots a bit larger
 - [ ] Check the probing camera and dot size on a phone (dots are farther away than before)
+- [x] Isometric camera: orthographic, fixed 30° view diagonally up the slope; zooms in for
+      probing (6 m) and digging (8 m). Movement and the transceiver arrow in screen directions;
+      the rescuer waits right of the probing grid
+- [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade or outline them if it
+      bothers in play
 
 ## M3 — Content checks
 - [x] Survival curve values checked against the sources (design.md §13); remove the TODO

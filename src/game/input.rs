@@ -8,7 +8,7 @@ use super::AppState;
 /// Continuous controls.
 #[derive(Resource, Default, Debug)]
 pub struct Controls {
-    /// `x`: turn (right positive), `y`: walk (forward positive). Each in `[-1, 1]`.
+    /// Direction to walk on the screen: `x` right, `y` up. Length at most 1.
     pub axis: Vec2,
     /// Walk slowly, transceiver held close to the snow.
     pub slow: bool,

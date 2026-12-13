@@ -34,7 +34,7 @@ cargo test --lib
 
 | Action | Keyboard | Touch |
 |---|---|---|
-| Turn / walk | A/D, W/S (or arrows) | Joystick, bottom left |
+| Walk | W/A/S/D (or arrows) | Joystick, bottom left |
 | Walk slowly, transceiver low | Shift | Push the joystick gently |
 | Transceiver / probe / shovel | 1 / 2 / 3 | Buttons on the right |
 | Place marker | M | MARK |

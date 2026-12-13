@@ -347,10 +347,10 @@ fn hint(rescue: &Rescue) -> String {
         Tool::Transceiver if rescue.probe_hit.is_some() => "Take the SHOVEL (3) and dig.".into(),
         Tool::Transceiver => match rescue.phase {
             Phase::Start | Phase::SignalSearch => "No signal yet. Walk across the debris in strips about 40 m apart until \
-                 a reading appears. Turn with A/D, walk with W/S (or the joystick)."
+                 a reading appears. Walk with W/A/S/D (or the joystick)."
                 .into(),
-            Phase::CoarseSearch => "Signal! Turn until the arrow points up and follow it. It follows a curved \
-                 flux line, not a straight line."
+            Phase::CoarseSearch => "Signal! Walk the way the arrow points. It follows a curved flux line, not \
+                 a straight line."
                 .into(),
             _ if rescue.marker.is_some() => "Marker placed. Take the PROBE (2) and probe around it.".into(),
             _ => "Under 3 m: slow down (hold Shift, or push the joystick gently) to keep the transceiver low. \
@@ -406,7 +406,6 @@ fn arrow_image() -> Image {
 fn update_transceiver_screen(
     time: Res<Time>,
     rescue: Res<Rescue>,
-    player: Single<&super::player::Player>,
     mut screen: Single<&mut Node, With<TransceiverScreen>>,
     mut texts: ParamSet<(Single<&mut Text, With<ModeText>>, Single<&mut Text, With<DistanceText>>)>,
     arrow: Single<(&mut UiTransform, &mut Visibility), With<Arrow>>,
@@ -435,10 +434,9 @@ fn update_transceiver_screen(
         format!("{:.1} m", reading.distance)
     };
     if let Some(dir) = reading.direction {
-        // Angle from the player's facing to the flux direction; positive = to the right.
-        let f = player.facing();
-        let angle = (f.x * dir.y - f.y * dir.x).atan2(f.dot(dir));
-        arrow_transform.rotation = Rot2::radians(angle);
+        // The way to walk on the screen, like the controls (a real device points relative to
+        // where it is held; here the rescuer always faces where they walk).
+        arrow_transform.rotation = Rot2::radians(super::camera::screen_angle(dir));
         *arrow_visibility = Visibility::Inherited;
     }
     // Visual "beep": faster when closer.

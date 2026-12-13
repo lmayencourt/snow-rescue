@@ -2,7 +2,8 @@
 //!
 //! The figure (see `player`) is posed from what the rescue is doing:
 //!
-//! * Probing: the rescuer waits just behind the probing grid, so it stays clear. On each strike
+//! * Probing: the rescuer waits beside the probing grid (to its right on the screen, where
+//!   they hide none of it). On each strike
 //!   they step to the spot, lift the probe and push it down into the snow, then pull it out (or
 //!   leave it in on a hit) and step back.
 //! * Shovelling: each stroke chops the blade forward into the snow, lifts the load and throws it
@@ -14,6 +15,7 @@
 use bevy::prelude::*;
 
 use super::{
+    camera::screen_to_ground,
     rescue::{Rescue, Tool},
     toon::{self, ToonMaterials},
 };
@@ -39,8 +41,8 @@ const SHOVEL_LENGTH: f32 = 0.8;
 const LEFT_HAND: f32 = 0.28;
 /// Horizontal distance from the feet to the probe in the hands.
 const PROBE_REACH: f32 = 0.38;
-/// Where the rescuer waits while probing: this far behind the grid centre.
-const PROBE_WAIT: f32 = 1.85;
+/// Where the rescuer waits while probing: this far right of the grid centre, on the screen.
+const PROBE_WAIT: f32 = 2.0;
 /// Walking speed between probe strikes, m/s.
 const PROBE_STEP_SPEED: f32 = 3.5;
 /// Duration of a probe strike (lift, push, pull out), then of the pause after it.
@@ -161,7 +163,6 @@ impl Work {
     }
 
     fn probing(&mut self, rescue: &Rescue, position: Vec2, yaw: f32, dt: f32) -> Pose {
-        let facing = Vec2::new(yaw.sin(), yaw.cos());
         let center = rescue.probe_center.unwrap_or(position);
         // A new strike: go there (a later click replaces an earlier one not yet done).
         if rescue.probes.len() > self.probes_seen {
@@ -171,14 +172,16 @@ impl Work {
             }
         }
 
-        // Where to stand: behind the probe spot, facing it from the waiting place, or back there.
-        let wait = center - facing * PROBE_WAIT;
+        // Where to stand: at the probe spot, coming from the waiting place, or back there facing
+        // the grid.
+        let wait = center + screen_to_ground(Vec2::X) * PROBE_WAIT;
+        let to_center = center - wait;
         let (goal, goal_yaw) = match self.strike {
             Some((at, _, _)) => {
-                let dir = (at - wait).normalize_or(facing);
+                let dir = (at - wait).normalize_or(to_center);
                 (at - dir * PROBE_REACH, dir.x.atan2(dir.y))
             }
-            None => (wait, yaw),
+            None => (wait, to_center.x.atan2(to_center.y)),
         };
         let (stand, face) = self.stand.get_or_insert((position, yaw));
         let to_goal = goal - *stand;
