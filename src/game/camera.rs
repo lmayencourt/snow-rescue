@@ -1,5 +1,5 @@
-//! One camera, three framings: a scenic view for the title, an isometric follow camera while
-//! playing, and a top-down map for the debrief.
+//! One camera, three framings: a slow isometric pan over the mountain for the title, an
+//! isometric follow camera while playing, and a top-down map for the debrief.
 //!
 //! While playing, the view is orthographic from a fixed angle, like a 2D isometric game: it looks
 //! diagonally up the slope (looking down it would see the snow at a grazing angle) and never
@@ -35,7 +35,7 @@ pub const DEBRIEF_PANEL_WIDTH: f32 = 0.42;
 
 pub fn plugin(app: &mut App) {
     app.add_systems(Startup, spawn_camera)
-        .add_systems(OnEnter(AppState::Title), perspective)
+        .add_systems(OnEnter(AppState::Title), isometric)
         .add_systems(OnEnter(AppState::Playing), isometric)
         .add_systems(OnEnter(AppState::Playing), |mut commands: Commands| {
             commands.insert_resource(Intro { overview: OVERVIEW_SECONDS, snap: true });
@@ -56,21 +56,13 @@ fn spawn_camera(mut commands: Commands) {
         MainCamera,
         Camera3d::default(),
         MeshPickingCamera,
-        DistanceFog::default(),
-        // The toon palette is baked into unlit colours: show them as they are.
+        // Isometric from the start: the title screen's `OnEnter` runs before this camera exists.
+        iso_projection(),
+        iso_fog(),
+        // The lighting is baked into unlit colours: show them as they are.
         Tonemapping::None,
-        Transform::from_xyz(0.0, 30.0, 150.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::default(),
     ));
-}
-
-fn perspective(camera: Single<(&mut Projection, &mut DistanceFog), With<MainCamera>>) {
-    let (mut projection, mut fog) = camera.into_inner();
-    *projection = Projection::Perspective(PerspectiveProjection::default());
-    *fog = DistanceFog {
-        color: SKY,
-        falloff: FogFalloff::Linear { start: 90.0, end: 340.0 },
-        ..default()
-    };
 }
 
 /// How long a scenario shows the whole avalanche before moving to the rescuer.
@@ -90,8 +82,8 @@ const ISO_FORWARD: Vec2 = Vec2::new(-std::f32::consts::FRAC_1_SQRT_2, -std::f32:
 const ISO_PITCH: f32 = std::f32::consts::FRAC_PI_6;
 /// Distance from the camera to the rescuer (orthographic, so it only has to clear the terrain).
 const ISO_DISTANCE: f32 = 80.0;
-/// Height of the view, metres: walking, digging, probing.
-const VIEW_WALK: f32 = 15.0;
+/// Height of the view, metres: walking (a small figure on a big mountain), digging, probing.
+pub const VIEW_WALK: f32 = 28.0;
 const VIEW_DIG: f32 = 8.0;
 const VIEW_PROBE: f32 = 6.0;
 
@@ -108,19 +100,27 @@ pub fn screen_angle(dir: Vec2) -> f32 {
     dir.dot(right).atan2(dir.dot(ISO_FORWARD))
 }
 
-fn isometric(camera: Single<(&mut Projection, &mut DistanceFog), With<MainCamera>>) {
-    let (mut projection, mut fog) = camera.into_inner();
-    *projection = Projection::from(OrthographicProjection {
+fn iso_projection() -> Projection {
+    Projection::from(OrthographicProjection {
         scaling_mode: ScalingMode::FixedVertical { viewport_height: VIEW_WALK },
         far: 2.0 * ISO_DISTANCE + 400.0,
         ..OrthographicProjection::default_3d()
-    });
-    // Haze on the slope far above, for depth.
-    *fog = DistanceFog {
+    })
+}
+
+/// Haze on the slope far above, for depth.
+fn iso_fog() -> DistanceFog {
+    DistanceFog {
         color: SKY,
         falloff: FogFalloff::Linear { start: ISO_DISTANCE + 40.0, end: ISO_DISTANCE + 260.0 },
         ..default()
-    };
+    }
+}
+
+fn isometric(camera: Single<(&mut Projection, &mut DistanceFog), With<MainCamera>>) {
+    let (mut projection, mut fog) = camera.into_inner();
+    *projection = iso_projection();
+    *fog = iso_fog();
 }
 
 fn top_down(camera: Single<(&mut Projection, &mut DistanceFog), With<MainCamera>>) {
@@ -136,16 +136,37 @@ fn top_down(camera: Single<(&mut Projection, &mut DistanceFog), With<MainCamera>
     };
 }
 
-fn title_view(time: Res<Time>, mut camera: Single<&mut Transform, With<MainCamera>>) {
-    let t = time.elapsed_secs() * 0.05;
-    let eye = Vec3::new(35.0 * t.sin(), 0.0, 150.0);
-    let eye = eye.with_y(terrain::height(eye.x, eye.z) + 12.0);
-    let target = Vec3::new(0.0, terrain::height(0.0, 30.0), 30.0);
-    **camera = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+/// Height of the title view, metres.
+const VIEW_TITLE: f32 = 60.0;
+
+fn title_view(
+    time: Res<Time>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<(&mut Transform, &mut Projection), With<MainCamera>>,
+) {
+    let (mut camera, mut projection) = camera.into_inner();
+    if let Projection::Orthographic(ortho) = &mut *projection {
+        ortho.scaling_mode = ScalingMode::FixedVertical { viewport_height: VIEW_TITLE };
+    }
+    // Drifting slowly over the avalanche path and the ridges beside it.
+    let t = time.elapsed_secs() * 0.04;
+    let (x, z) = (-8.0 + 18.0 * t.sin(), 45.0 + 25.0 * (t * 0.7).cos());
+    let center = Vec3::new(x, terrain::height(x, z), z);
+    // Shifted so the scene shows right of the title panel.
+    let width = VIEW_TITLE * window.width() / window.height().max(1.0);
+    let right = Vec3::new(-ISO_FORWARD.y, 0.0, ISO_FORWARD.x);
+    let look = iso_look();
+    camera.translation = center - right * width * 0.2 - look * ISO_DISTANCE;
+    camera.look_to(look, Vec3::Y);
+}
+
+/// The point the playing camera is centred on.
+pub fn focus(camera: &Transform) -> Vec3 {
+    camera.translation + camera.forward() * ISO_DISTANCE
 }
 
 /// Direction the camera looks along while playing.
-fn iso_look() -> Vec3 {
+pub fn iso_look() -> Vec3 {
     Vec3::new(ISO_FORWARD.x * ISO_PITCH.cos(), -ISO_PITCH.sin(), ISO_FORWARD.y * ISO_PITCH.cos())
 }
 

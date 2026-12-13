@@ -15,7 +15,7 @@ use super::{
     AppState,
     input::Controls,
     rescue::{Rescue, Tool},
-    toon::{self, ToonMaterials},
+    look::{self, LookMaterials},
     work::{self, HeldProbe, HeldShovel, ShovelLoad, Work},
 };
 use crate::sim::{blocks, terrain};
@@ -26,6 +26,9 @@ pub struct Player {
     pub yaw: f32,
     /// Walking slowly with the transceiver low.
     pub slow: bool,
+    /// Where the figure's feet are in the world: the player's position, or near it while the
+    /// figure steps around on its own (probing).
+    pub feet: Vec3,
     path_timer: f32,
     gait: Gait,
     work: Work,
@@ -97,7 +100,7 @@ fn spawn_player(
     mut commands: Commands,
     rescue: Res<Rescue>,
     mut meshes: ResMut<Assets<Mesh>>,
-    toon: Res<ToonMaterials>,
+    look: Res<LookMaterials>,
 ) {
     let start = rescue.scenario.start;
 
@@ -109,7 +112,7 @@ fn spawn_player(
     let boot_brown = Color::srgb(0.32, 0.2, 0.12);
     let orange = Color::srgb(0.95, 0.55, 0.1);
     let yellow = Color::srgb(0.98, 0.85, 0.15);
-    let mut part = |shape: Mesh, color: Color| meshes.add(toon::mesh(shape, color, Quat::IDENTITY));
+    let mut part = |shape: Mesh, color: Color| meshes.add(look::mesh(shape, color, Quat::IDENTITY));
 
     let hips = part(Cuboid::new(0.32, 0.18, 0.22).into(), pants);
     let thigh = part(Capsule3d::new(0.085, LEG_SEGMENT - 0.15).into(), pants);
@@ -128,46 +131,46 @@ fn spawn_player(
 
     commands
         .spawn((
-            Player { yaw: 0.0, slow: false, path_timer: 0.0, gait: Gait::default(), work: Work::default() },
+            Player { yaw: 0.0, slow: false, feet: Vec3::ZERO, path_timer: 0.0, gait: Gait::default(), work: Work::default() },
             Transform::from_xyz(start.x, terrain::height(start.x, start.y), start.y),
             Visibility::default(),
             DespawnOnExit(AppState::Playing),
         ))
         .with_children(|root| {
             root.spawn(joint(Joint::Pelvis, 0.0, PELVIS_Y)).with_children(|pelvis| {
-                toon::spawn_outlined(pelvis, hips, &toon, Transform::from_xyz(0.0, -0.02, 0.0), 0.1);
-                work::spawn_tools(pelvis, &mut meshes, &toon);
+                look::spawn(pelvis, hips, &look, Transform::from_xyz(0.0, -0.02, 0.0));
+                work::spawn_tools(pelvis, &mut meshes, &look);
 
                 for side in [-1.0, 1.0] {
                     pelvis.spawn(joint(Joint::Hip(side), 0.1 * side, -0.04)).with_children(|hip| {
                         let mid = Transform::from_xyz(0.0, -LEG_SEGMENT / 2.0, 0.0);
-                        toon::spawn_outlined(hip, thigh.clone(), &toon, mid, 0.12);
+                        look::spawn(hip, thigh.clone(), &look, mid);
                         hip.spawn(joint(Joint::Knee(side), 0.0, -LEG_SEGMENT)).with_children(|knee| {
-                            toon::spawn_outlined(knee, shin.clone(), &toon, mid, 0.12);
+                            look::spawn(knee, shin.clone(), &look, mid);
                             // Toes forward (-z).
                             let foot = Transform::from_xyz(0.0, -LEG_SEGMENT, -0.05);
-                            toon::spawn_outlined(knee, boot.clone(), &toon, foot, 0.12);
+                            look::spawn(knee, boot.clone(), &look, foot);
                         });
                     });
                 }
 
                 pelvis.spawn(joint(Joint::Torso, 0.0, 0.05)).with_children(|body| {
-                    toon::spawn_outlined(body, torso, &toon, Transform::from_xyz(0.0, 0.27, 0.0), 0.08);
-                    toon::spawn_outlined(body, head, &toon, Transform::from_xyz(0.0, 0.72, 0.0), 0.12);
+                    look::spawn(body, torso, &look, Transform::from_xyz(0.0, 0.27, 0.0));
+                    look::spawn(body, head, &look, Transform::from_xyz(0.0, 0.72, 0.0));
                     let cap = Transform::from_xyz(0.0, 0.77, 0.01).with_scale(Vec3::new(1.0, 0.7, 1.0));
-                    toon::spawn_outlined(body, beanie, &toon, cap, 0.1);
+                    look::spawn(body, beanie, &look, cap);
                     // Backpack on the back (+z).
-                    toon::spawn_outlined(body, pack, &toon, Transform::from_xyz(0.0, 0.3, 0.27), 0.1);
+                    look::spawn(body, pack, &look, Transform::from_xyz(0.0, 0.3, 0.27));
 
                     for side in [-1.0, 1.0] {
                         body.spawn(joint(Joint::Shoulder(side), 0.25 * side, 0.47)).with_children(|shoulder| {
                             let upper = Transform::from_xyz(0.0, -ARM_SEGMENT / 2.0, 0.0);
-                            toon::spawn_outlined(shoulder, upper_arm.clone(), &toon, upper, 0.12);
+                            look::spawn(shoulder, upper_arm.clone(), &look, upper);
                             shoulder.spawn(joint(Joint::Elbow(side), 0.0, -ARM_SEGMENT)).with_children(|elbow| {
                                 let lower = Transform::from_xyz(0.0, -ARM_SEGMENT / 2.0 + 0.01, 0.0);
-                                toon::spawn_outlined(elbow, forearm.clone(), &toon, lower, 0.12);
+                                look::spawn(elbow, forearm.clone(), &look, lower);
                                 let hand = Transform::from_xyz(0.0, -ARM_SEGMENT, 0.0);
-                                toon::spawn_outlined(elbow, glove.clone(), &toon, hand, 0.15);
+                                look::spawn(elbow, glove.clone(), &look, hand);
                                 if side > 0.0 {
                                     // Held in front of the palm, screen facing the rescuer.
                                     elbow
@@ -177,13 +180,7 @@ fn spawn_player(
                                             Visibility::default(),
                                         ))
                                         .with_children(|held| {
-                                            toon::spawn_outlined(
-                                                held,
-                                                transceiver.clone(),
-                                                &toon,
-                                                Transform::default(),
-                                                0.15,
-                                            );
+                                            look::spawn(held, transceiver.clone(), &look, Transform::default());
                                         });
                                 }
                             });
@@ -270,8 +267,10 @@ fn animate_player(
     let dt = time.delta_secs();
     let (mut player, root) = player.into_inner();
     let position = Vec2::new(root.translation.x, root.translation.z);
-    let Player { yaw, slow, gait: g, work, .. } = &mut *player;
+    let Player { yaw, slow, gait: g, work, feet, .. } = &mut *player;
     let pose = work.update(&rescue, position, *yaw, dt);
+    *feet = root.translation
+        + pose.as_ref().map_or(Vec3::ZERO, |p| root.rotation * Vec3::new(p.offset.x, p.ground, p.offset.y));
     let slow = *slow;
 
     // Turning on the spot also makes the feet step, and so does stepping around while probing.

@@ -44,7 +44,16 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 - [x] Isometric camera: orthographic, fixed 30° view diagonally up the slope; zooms in for
       probing (6 m) and digging (8 m). Movement and the transceiver arrow in screen directions;
       the rescuer waits right of the probing grid
-- [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade or outline them if it
+- [x] Soft-lit low-poly look (`src/game/look.rs`) replaces toon bands and outlines: wrapped
+      warm sun, blue sky light, sun from the left of the playing view. Chunkier snowy firs, wind
+      drifts on the untouched snow
+- [x] Atmosphere (`weather.rs`): falling snow, twinkling sparkles, drifting clouds. Traces
+      (`traces.rs`): soft shadow under the rescuer, footprints, the group's ski tracks
+- [x] Bolder look: low sun (15°), lavender-white light and deep blue shade with a wide soft
+      edge; avalanche path in a gully between ridges, broad rolls on the open snow; walking
+      view pulled back to 28 m (small figure on a big mountain); title pans isometrically
+- [ ] Check frame rate on a phone with the snowfall and sparkles (~740 small meshes)
+- [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade them if it
       bothers in play
 
 ## M3 — Content checks

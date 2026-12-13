@@ -7,7 +7,7 @@ use super::{
     input::{Action, Actions},
     player::Player,
     rocks,
-    toon::{self, ToonMaterials},
+    look::{self, LookMaterials},
 };
 use crate::sim::{
     self,
@@ -170,7 +170,6 @@ pub struct RescueAssets {
     snow_mat: Handle<StandardMaterial>,
     victim: Handle<Mesh>,
     victim_mat: Handle<StandardMaterial>,
-    ink: Handle<StandardMaterial>,
 }
 
 #[derive(Component)]
@@ -204,7 +203,7 @@ fn load_assets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    toon: Res<ToonMaterials>,
+    look: Res<LookMaterials>,
 ) {
     let unlit = |c: Color| StandardMaterial { base_color: c, unlit: true, ..default() };
     commands.insert_resource(RescueAssets {
@@ -213,25 +212,25 @@ fn load_assets(
         pole: meshes.add(Cylinder::new(0.012, 1.0)),
         probe_mat: materials.add(Color::srgb(0.75, 0.75, 0.8)),
         probe_hit_mat: materials.add(unlit(Color::srgb(1.0, 0.45, 0.1))),
-        // Marker: a small yellow arrow pointing down at the snow (toon, like the figure).
-        arrow_head: meshes.add(toon::mesh(
+        // Marker: a small yellow arrow pointing down at the snow.
+        arrow_head: meshes.add(look::mesh(
             Cone { radius: 0.11, height: 0.18 },
             Color::srgb(1.0, 0.8, 0.1),
             Quat::from_rotation_x(std::f32::consts::PI),
         )),
-        arrow_shaft: meshes.add(toon::mesh(Cylinder::new(0.035, 0.22), Color::srgb(1.0, 0.8, 0.1), Quat::IDENTITY)),
-        // Toon objects (see `toon`): colours are baked into the meshes.
-        hole: meshes.add(toon::mesh(Cylinder::new(1.0, 1.0), Color::srgb(0.45, 0.58, 0.85), Quat::IDENTITY)),
-        hole_mat: toon.surface.clone(),
-        pile: meshes.add(toon::mesh(Sphere::new(1.0).mesh().ico(1).unwrap(), Color::srgb(0.95, 0.97, 1.0), Quat::IDENTITY)),
-        snow_mat: toon.surface.clone(),
-        victim: meshes.add(toon::mesh(
+        arrow_shaft: meshes.add(look::mesh(Cylinder::new(0.035, 0.22), Color::srgb(1.0, 0.8, 0.1), Quat::IDENTITY)),
+        // Baked objects (see `look`): colours and light are in the meshes.
+        // Seen from above, the hole is a patch of deep blue shade in the snow.
+        hole: meshes.add(look::mesh(Cylinder::new(1.0, 1.0), Color::srgb(0.36, 0.48, 0.82), Quat::IDENTITY)),
+        hole_mat: look.surface.clone(),
+        pile: meshes.add(look::mesh(Sphere::new(1.0).mesh().ico(1).unwrap(), Color::srgb(0.95, 0.97, 1.0), Quat::IDENTITY)),
+        snow_mat: look.surface.clone(),
+        victim: meshes.add(look::mesh(
             Capsule3d::new(0.25, 1.2),
             Color::srgb(0.85, 0.15, 0.2),
             Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
         )),
-        victim_mat: toon.surface.clone(),
-        ink: toon.ink.clone(),
+        victim_mat: look.surface.clone(),
     });
 }
 
@@ -246,7 +245,7 @@ fn spawn_blocks(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     rescue: Res<Rescue>,
-    toon: Res<ToonMaterials>,
+    look: Res<LookMaterials>,
 ) {
     use rocks::{Material, lump, tilted};
     let mut rng = Rng::new(rescue.scenario.blocks.len() as u64 * 7919 + 17);
@@ -262,7 +261,7 @@ fn spawn_blocks(
         // Block axes to world (x, z), and the matching rotation about y.
         let to_world = |l: Vec2| Vec2::from_angle(block.yaw).rotate(l);
         let yaw = -block.yaw;
-        let mut parts: Vec<(Material, Vec3, Quat, Vec3, f32)> = Vec::new();
+        let mut parts: Vec<(Material, Vec3, Quat, Vec3)> = Vec::new();
 
         if hx > 1.3 && rng.next_f32() < 0.4 {
             // Broken in two across its length, the pieces settled at different angles.
@@ -270,11 +269,11 @@ fn spawn_blocks(
             for (from, to) in [(-hx, cut), (cut, hx)] {
                 let half = Vec3::new((to - from) / 2.0 - 0.05, h / 2.0 * rng.range(0.8, 1.0), hz * rng.range(0.85, 1.0));
                 let o = to_world(Vec2::new((from + to) / 2.0, 0.0));
-                parts.push((Material::Slab, half, tilted(&mut rng, yaw, 0.16), Vec3::new(o.x, half.y - sink, o.y), 0.05));
+                parts.push((Material::Slab, half, tilted(&mut rng, yaw, 0.16), Vec3::new(o.x, half.y - sink, o.y)));
             }
         } else {
             let half = Vec3::new(hx, h / 2.0, hz);
-            parts.push((Material::Slab, half, tilted(&mut rng, yaw, 0.07), Vec3::new(0.0, half.y - sink, 0.0), 0.04));
+            parts.push((Material::Slab, half, tilted(&mut rng, yaw, 0.07), Vec3::new(0.0, half.y - sink, 0.0)));
         }
 
         if rng.next_f32() < 0.45 {
@@ -283,7 +282,7 @@ fn spawn_blocks(
             let o = to_world(Vec2::new(rng.range(-0.25, 0.25) * hx, rng.range(-0.2, 0.2) * hz));
             let spin = yaw + rng.range(-0.6, 0.6);
             let turn = tilted(&mut rng, spin, 0.25);
-            parts.push((Material::Slab, half, turn, Vec3::new(o.x, h - sink + half.y * 0.6, o.y), 0.07));
+            parts.push((Material::Slab, half, turn, Vec3::new(o.x, h - sink + half.y * 0.6, o.y)));
         } else if rng.next_f32() < 0.5 {
             // A thin plate leaning against one long side.
             let side = if rng.next_f32() < 0.5 { 1.0 } else { -1.0 };
@@ -292,7 +291,7 @@ fn spawn_blocks(
             let lean = Quat::from_rotation_x(-side * rng.range(0.45, 0.75));
             let rotation = Quat::from_rotation_y(yaw + rng.range(-0.2, 0.2)) * lean;
             let o = to_world(Vec2::new(rng.range(-0.3, 0.3) * hx, side * (hz - 0.25)));
-            parts.push((Material::Slab, half, rotation, Vec3::new(o.x, half.y * 0.8 - sink, o.y), 0.08));
+            parts.push((Material::Slab, half, rotation, Vec3::new(o.x, half.y * 0.8 - sink, o.y)));
         }
 
         // Debris snowballs around the foot of the block.
@@ -308,16 +307,16 @@ fn spawn_blocks(
             let y = terrain::height(block.center.x + o.x, block.center.y + o.y) - ground + r * 0.35;
             let half = Vec3::new(r, r * rng.range(0.7, 0.9), r * rng.range(0.8, 1.0));
             let spin = rng.range(0.0, std::f32::consts::TAU);
-            parts.push((Material::Snowball, half, tilted(&mut rng, spin, 0.3), Vec3::new(o.x, y, o.y), 0.1));
+            parts.push((Material::Snowball, half, tilted(&mut rng, spin, 0.3), Vec3::new(o.x, y, o.y)));
         }
 
         let at = Vec3::new(block.center.x, ground, block.center.y);
         commands
             .spawn((Transform::from_translation(at), Visibility::default(), DespawnOnExit(AppState::Playing)))
             .with_children(|b| {
-                for (material, half, rotation, offset, outline) in parts {
+                for (material, half, rotation, offset) in parts {
                     let mesh = meshes.add(lump(&mut rng, material, half, rotation));
-                    toon::spawn_outlined(b, mesh, &toon, Transform::from_translation(offset), outline);
+                    look::spawn(b, mesh, &look, Transform::from_translation(offset));
                 }
             });
     }
@@ -423,12 +422,6 @@ fn handle_actions(
                                     Mesh3d(mesh.clone()),
                                     MeshMaterial3d(assets.snow_mat.clone()),
                                     Transform::from_xyz(0.0, y, 0.0),
-                                ))
-                                .with_child((
-                                    Mesh3d(mesh.clone()),
-                                    MeshMaterial3d(assets.ink.clone()),
-                                    Transform::from_scale(Vec3::splat(1.15)),
-                                    Pickable::IGNORE,
                                 ));
                             }
                         });
@@ -619,7 +612,6 @@ fn update_dig(
     assets: Res<RescueAssets>,
 ) {
     let dt = time.delta_secs();
-    let depth = rescue.scenario.body.depth;
     let probe_hit = rescue.probe_hit;
     let Some(dig) = &mut rescue.dig else { return };
     dig.elapsed += dt;
@@ -634,12 +626,16 @@ fn update_dig(
     let probe_at = probe_hit.unwrap_or(dig.start);
     let length = dig.start.distance(probe_at) + 1.4;
     for mut t in &mut hole {
+        // A thin patch lying on the slope (the terrain cannot be cut), wider and longer as the
+        // digging goes on.
         let r = 0.3 + 0.6 * progress;
-        t.scale = Vec3::new(r, 0.06 + depth * progress * 0.3, length * (0.3 + 0.35 * progress));
+        t.scale = Vec3::new(r, 0.04, length * (0.3 + 0.35 * progress));
         let dir = probe_at - dig.start;
-        if dir.length() > 0.1 {
-            t.rotation = Quat::from_rotation_y(dir.x.atan2(dir.y));
-        }
+        let yaw = if dir.length() > 0.1 { dir.x.atan2(dir.y) } else { 0.0 };
+        let mid = (dig.start + probe_at) / 2.0;
+        let normal = Vec3::from(terrain::normal(mid.x, mid.y));
+        t.rotation = Quat::from_rotation_arc(Vec3::Y, normal) * Quat::from_rotation_y(yaw);
+        t.translation = surface(mid) + normal * 0.04;
     }
     for mut t in &mut pile {
         t.scale = Vec3::new(1.2, 0.5, 1.0) * (0.2 + 1.2 * progress);
@@ -658,22 +654,14 @@ fn update_dig(
         ));
         // Show the victim in the hole.
         let body = rescue.scenario.body;
-        commands
-            .spawn((
-                Mesh3d(assets.victim.clone()),
-                MeshMaterial3d(assets.victim_mat.clone()),
-                Transform::from_translation(surface(body.center) + Vec3::Y * 0.1).with_rotation(
-                    Quat::from_rotation_y(body.along.x.atan2(body.along.y)) * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
-                ),
-                DespawnOnExit(AppState::Playing),
-            ))
-            .with_children(|v| {
-                v.spawn((
-                    Mesh3d(assets.victim.clone()),
-                    MeshMaterial3d(assets.ink.clone()),
-                    Transform::from_scale(Vec3::splat(1.1)),
-                ));
-            });
+        commands.spawn((
+            Mesh3d(assets.victim.clone()),
+            MeshMaterial3d(assets.victim_mat.clone()),
+            Transform::from_translation(surface(body.center) + Vec3::Y * 0.1).with_rotation(
+                Quat::from_rotation_y(body.along.x.atan2(body.along.y)) * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+            ),
+            DespawnOnExit(AppState::Playing),
+        ));
     }
 }
 

@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use super::{
     camera::screen_to_ground,
     rescue::{Rescue, Tool},
-    toon::{self, ToonMaterials},
+    look::{self, LookMaterials},
 };
 use crate::sim::terrain;
 
@@ -284,8 +284,8 @@ pub fn reach(shoulder: Vec3, hand: Vec3, segment: f32) -> (Quat, Quat) {
 }
 
 /// Spawns the held tools under the figure's pelvis. They start hidden.
-pub fn spawn_tools(pelvis: &mut ChildSpawnerCommands, meshes: &mut Assets<Mesh>, toon: &ToonMaterials) {
-    let mut part = |shape: Mesh, color: Color| meshes.add(toon::mesh(shape, color, Quat::IDENTITY));
+pub fn spawn_tools(pelvis: &mut ChildSpawnerCommands, meshes: &mut Assets<Mesh>, look: &LookMaterials) {
+    let mut part = |shape: Mesh, color: Color| meshes.add(look::mesh(shape, color, Quat::IDENTITY));
     let metal = Color::srgb(0.72, 0.74, 0.8);
     let probe = part(Cylinder::new(0.012, PROBE_SHOWN).into(), metal);
     let shaft = part(Cylinder::new(0.018, SHOVEL_LENGTH - 0.12).into(), Color::srgb(0.2, 0.2, 0.25));
@@ -294,16 +294,15 @@ pub fn spawn_tools(pelvis: &mut ChildSpawnerCommands, meshes: &mut Assets<Mesh>,
     let snow = part(Sphere::new(0.09).mesh().ico(1).unwrap(), Color::srgb(0.95, 0.97, 1.0));
 
     pelvis.spawn((HeldProbe, Transform::default(), Visibility::Hidden)).with_children(|p| {
-        // Thin like the probes left in the snow, so no outline.
-        p.spawn((toon::object(probe, toon), Transform::from_xyz(0.0, -PROBE_SHOWN / 2.0, 0.0)));
+        p.spawn((look::object(probe, look), Transform::from_xyz(0.0, -PROBE_SHOWN / 2.0, 0.0)));
     });
     pelvis.spawn((HeldShovel, Transform::default(), Visibility::Hidden)).with_children(|s| {
-        s.spawn((toon::object(shaft, toon), Transform::from_xyz(0.0, -(SHOVEL_LENGTH - 0.12) / 2.0, 0.0)));
-        toon::spawn_outlined(s, grip, toon, Transform::default(), 0.15);
-        toon::spawn_outlined(s, blade, toon, Transform::from_xyz(0.0, -SHOVEL_LENGTH, 0.0), 0.08);
+        s.spawn((look::object(shaft, look), Transform::from_xyz(0.0, -(SHOVEL_LENGTH - 0.12) / 2.0, 0.0)));
+        look::spawn(s, grip, look, Transform::default());
+        look::spawn(s, blade, look, Transform::from_xyz(0.0, -SHOVEL_LENGTH, 0.0));
         // The load sits in the scoop, on the front of the blade.
         s.spawn((ShovelLoad, Transform::from_xyz(0.0, -SHOVEL_LENGTH + 0.02, -0.05), Visibility::Hidden))
-            .with_children(|l| toon::spawn_outlined(l, snow, toon, Transform::from_scale(Vec3::new(1.0, 0.8, 0.7)), 0.12));
+            .with_children(|l| look::spawn(l, snow, look, Transform::from_scale(Vec3::new(1.0, 0.8, 0.7))));
     });
 }
 

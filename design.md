@@ -130,10 +130,13 @@ The game must be playable in a desktop browser **and** in a phone / tablet brows
 
 ## 7. Art direction
 
-- Simple low-poly 3D assets in a snowy mountain setting, with a Moebius-inspired look:
-  - Flat shading and toon / cel lighting.
-  - Ink-style outlines (post-process outline pass).
-  - **Coloured shadows** (blue / violet) to keep the white snow readable and give the Moebius feel.
+- Chunky low-poly 3D assets in a snowy mountain setting, softly lit, like a miniature model of a
+  mountain seen from a fixed isometric camera:
+  - Flat-shaded facets with soft lighting: a warm sun wrapped round the shapes, a blue sky
+    above. No outlines.
+  - **Coloured shade** (blue) to keep the white snow readable.
+  - Atmosphere and detail: falling snow, sparkles on the snow, low clouds, wind drifts,
+    footprints, ski tracks and a soft shadow under the rescuer.
 - A small, fixed colour palette, chosen early. Victim clothing and equipment use the strongest accent colour so that surface clues stand out.
 - UI: clean, hand-drawn-style transceiver screen and minimal HUD (clock, current tool).
 
@@ -146,8 +149,8 @@ The game must be playable in a desktop browser **and** in a phone / tablet brows
 ## 9. Technical notes
 
 - **Engine:** Bevy, Rust.
-- **Target:** `wasm32-unknown-unknown`, WebGL2 backend (check the outline shader works there), hosted on GitHub Pages and built and deployed by GitHub Actions.
-- **Mobile:** must run smoothly on mid-range phones: low polygon count, simple shaders, limited post-processing (the outline pass can be disabled on weak devices).
+- **Target:** `wasm32-unknown-unknown`, WebGL2 backend, hosted on GitHub Pages and built and deployed by GitHub Actions.
+- **Mobile:** must run smoothly on mid-range phones: low polygon count, simple shaders, no post-processing (lighting is baked into vertex colours).
 - **Download size:** keep it small (important on mobile data): low-poly assets, compressed textures/audio, `wasm-opt`, release profile tuned for size.
 - **Architecture:** gameplay logic (transceiver model, survival model, probing, digging rules) kept as plain, testable Rust modules independent from rendering.
 - **Terrain:** heightmap-based slope with a debris area; burial positions stored as data so scenarios can be hand-made or generated.
@@ -163,7 +166,7 @@ Version 0.1 contains:
 - Debrief screen with path overlay and per-phase times.
 - Keyboard/mouse and basic touch controls (virtual joystick + tool buttons).
 - English only.
-- Placeholder art with toon shading; outlines if feasible.
+- Placeholder art: soft-lit low-poly (§7).
 
 Later: AI companions, multiple victims and marking, difficulty variables, tutorials, random mode, full art pass, audio polish.
 

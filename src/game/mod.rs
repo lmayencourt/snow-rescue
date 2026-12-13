@@ -6,12 +6,14 @@ mod debrief;
 mod dev;
 mod hud;
 mod input;
+mod look;
 mod player;
 mod rescue;
 mod rocks;
 mod title;
-mod toon;
+mod traces;
 mod ui;
+mod weather;
 mod work;
 mod world;
 
@@ -42,7 +44,7 @@ impl Plugin for GamePlugin {
                 ..default()
             })
             .init_state::<AppState>()
-            .add_plugins(toon::plugin)
+            .add_plugins(look::plugin)
             .add_plugins((
                 world::plugin,
                 camera::plugin,
@@ -52,6 +54,8 @@ impl Plugin for GamePlugin {
                 hud::plugin,
                 title::plugin,
                 debrief::plugin,
+                weather::plugin,
+                traces::plugin,
             ));
         #[cfg(not(target_arch = "wasm32"))]
         app.add_plugins(dev::plugin);

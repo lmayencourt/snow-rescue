@@ -34,14 +34,33 @@ fn debris_bumps(x: f32, z: f32) -> f32 {
         + 0.6 * (x * 0.13).cos() * (z * 0.11 + 1.0).sin()
 }
 
+/// Wind drifts on the untouched snow: long, soft ridges across the slope.
+fn drifts(x: f32, z: f32) -> f32 {
+    let ridge = (0.75 * x + 0.35 * z + 0.9 * (0.13 * z).sin()).sin();
+    0.16 * ridge * (0.65 + 0.35 * (0.06 * x - 0.05 * z).cos())
+}
+
+/// The avalanche path runs down a gully: ridges rise on both sides of the debris, and broad
+/// rolls shape the open snow, so the mountain catches light and shade.
+fn relief(x: f32, z: f32) -> f32 {
+    let side = smooth(((x.abs() - 38.0) / 20.0).clamp(0.0, 1.0));
+    let ridges = side * (13.0 + 3.0 * (z * 0.045 + x.signum()).sin());
+    let rolls = 2.6 * (x * 0.15 + 0.6).sin() * (z * 0.1).sin() + 1.2 * (x * 0.07 - z * 0.08).sin();
+    // Rolls only on the open snow beside the debris and above the start, never under the start.
+    let beside = smooth(((x.abs() - 33.0) / 8.0).clamp(0.0, 1.0));
+    let above = smooth(((-z - 6.0) / 10.0).clamp(0.0, 1.0));
+    ridges + rolls * beside.max(above)
+}
+
 /// Surface height (metres) at a horizontal position.
 pub fn height(x: f32, z: f32) -> f32 {
     let slope = -z * SLOPE_TAN;
     // Gentle large-scale shape of the mountainside.
     let undulation = 1.5 * (x * 0.035).sin() + 1.0 * (z * 0.04 + x * 0.01).cos();
     // The deposit sits slightly higher than the surrounding snow.
-    let debris = debris_factor(x, z) * (0.8 + debris_bumps(x, z));
-    slope + undulation + debris
+    let d = debris_factor(x, z);
+    let debris = d * (0.8 + debris_bumps(x, z));
+    slope + undulation + debris + (1.0 - d) * (drifts(x, z) + relief(x, z))
 }
 
 /// Surface normal (not normalised to unit length by callers that only need direction).
@@ -64,6 +83,14 @@ mod tests {
     #[test]
     fn slope_goes_down_the_hill() {
         assert!(height(0.0, 80.0) < height(0.0, 0.0) - 20.0);
+    }
+
+    #[test]
+    fn debris_sits_in_a_gully() {
+        // Ridges on both sides of the avalanche path, the start left flat.
+        let floor = height(0.0, 50.0);
+        assert!(height(-70.0, 50.0) > floor + 6.0 && height(70.0, 50.0) > floor + 6.0);
+        assert_eq!(relief(5.0, -3.0), 0.0);
     }
 
     #[test]
