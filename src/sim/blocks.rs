@@ -101,7 +101,9 @@ pub fn scatter(rng: &mut Rng, count: usize, max_half: f32, keep_clear: &[Vec2], 
             height: rng.range(0.9, 1.1 + half.x * 0.6),
             yaw: rng.range(0.0, std::f32::consts::PI),
         };
-        let clear = keep_clear.iter().all(|k| k.distance(block.center) > clearance + block.reach());
+        // On the deposit itself, not on the fresh snow inside its wavy edge.
+        let on_deposit = block.corners().iter().all(|c| terrain::debris_factor(c.x, c.y) > 0.3);
+        let clear = on_deposit && keep_clear.iter().all(|k| k.distance(block.center) > clearance + block.reach());
         // A walkable gap between blocks.
         let apart = blocks.iter().all(|b| b.center.distance(block.center) > b.reach() + block.reach() + 1.5);
         if clear && apart {

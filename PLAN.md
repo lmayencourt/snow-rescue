@@ -52,7 +52,12 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 - [x] Bolder look: low sun (15°), lavender-white light and deep blue shade with a wide soft
       edge; avalanche path in a gully between ridges, broad rolls on the open snow; walking
       view pulled back to 28 m (small figure on a big mountain); title pans isometrically
-- [ ] Check frame rate on a phone with the snowfall and sparkles (~740 small meshes)
+- [x] Debris reworked: noise-based surface (lobes, downhill flow ridges, chunks, roughness),
+      thicker at the toe, wavy outline with tongues at the toe (inside the rules' area); own
+      0.5 m mesh stitched to the 1 m terrain; blotchy colour; ~450 snow chunks in clusters;
+      blocks only on the deposit; dig hole follows the snow surface
+- [ ] Check frame rate on a phone with the snowfall, sparkles and debris chunks (~1200 small
+      meshes, ~125k terrain triangles)
 - [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade them if it
       bothers in play
 

@@ -164,7 +164,6 @@ pub struct RescueAssets {
     probe_hit_mat: Handle<StandardMaterial>,
     arrow_head: Handle<Mesh>,
     arrow_shaft: Handle<Mesh>,
-    hole: Handle<Mesh>,
     hole_mat: Handle<StandardMaterial>,
     pile: Handle<Mesh>,
     snow_mat: Handle<StandardMaterial>,
@@ -220,9 +219,8 @@ fn load_assets(
         )),
         arrow_shaft: meshes.add(look::mesh(Cylinder::new(0.035, 0.22), Color::srgb(1.0, 0.8, 0.1), Quat::IDENTITY)),
         // Baked objects (see `look`): colours and light are in the meshes.
-        // Seen from above, the hole is a patch of deep blue shade in the snow.
-        hole: meshes.add(look::mesh(Cylinder::new(1.0, 1.0), Color::srgb(0.36, 0.48, 0.82), Quat::IDENTITY)),
-        hole_mat: look.surface.clone(),
+        // The hole: deep blue shade on the snow, coloured by its vertices, soft at the rim.
+        hole_mat: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, alpha_mode: AlphaMode::Blend, ..default() }),
         pile: meshes.add(look::mesh(Sphere::new(1.0).mesh().ico(1).unwrap(), Color::srgb(0.95, 0.97, 1.0), Quat::IDENTITY)),
         snow_mat: look.surface.clone(),
         victim: meshes.add(look::mesh(
@@ -540,16 +538,69 @@ fn despawn_dots(commands: &mut Commands, dots: &Query<Entity, With<ProbeDot>>) {
     }
 }
 
-fn spawn_hole(commands: &mut Commands, assets: &RescueAssets, start: Vec2, probe_at: Vec2) {
-    // The hole grows from the start position towards the probe.
+/// Height of the hole above the snow: clear of the terrain mesh, whose flat triangles bulge a
+/// little above the true surface between vertices.
+const HOLE_LIFT: f32 = 0.12;
+
+/// Direction of the hole (towards the probe) and its half sizes across and along.
+fn hole_shape(start: Vec2, probe_at: Vec2, progress: f32) -> (Vec2, Vec2) {
+    let along = (probe_at - start).try_normalize().unwrap_or(Vec2::Y);
+    let half = Vec2::new(0.3 + 0.6 * progress, (start.distance(probe_at) + 1.4) * (0.3 + 0.35 * progress));
+    (along, half)
+}
+
+/// The hole at this stage of the digging: an oval from the start towards the probe, lying on the
+/// snow (the terrain cannot be cut) so it follows every lump, deep blue in the middle and fading
+/// out at the rim. In world coordinates.
+fn hole_mesh(start: Vec2, probe_at: Vec2, progress: f32) -> Mesh {
+    let (along, half) = hole_shape(start, probe_at, progress);
+    use bevy::{asset::RenderAssetUsages, mesh::Indices, render::render_resource::PrimitiveTopology};
+    let across = along.perp();
     let mid = (start + probe_at) / 2.0;
-    commands.spawn((
-        DigHole,
-        Mesh3d(assets.hole.clone()),
-        MeshMaterial3d(assets.hole_mat.clone()),
-        Transform::from_translation(surface(mid)).with_scale(Vec3::new(0.01, 0.05, 0.01)),
-        DespawnOnExit(AppState::Playing),
-    ));
+    let (rings, segments) = (6u32, 20u32);
+    let (mut positions, mut colors) = (Vec::new(), Vec::new());
+    for ring in 0..=rings {
+        let k = ring as f32 / rings as f32;
+        // Deep in the middle, lighter towards the rim, then gone.
+        let deep = Vec3::new(0.07, 0.11, 0.40).lerp(Vec3::new(0.22, 0.30, 0.68), k);
+        let alpha = if ring == rings { 0.0 } else { 0.9 };
+        for seg in 0..segments {
+            let a = seg as f32 / segments as f32 * std::f32::consts::TAU;
+            let p = mid + across * (a.cos() * half.x * k) + along * (a.sin() * half.y * k);
+            positions.push([p.x, terrain::height(p.x, p.y) + HOLE_LIFT, p.y]);
+            colors.push([deep.x, deep.y, deep.z, alpha]);
+        }
+    }
+    let mut indices = Vec::new();
+    for ring in 0..rings {
+        for seg in 0..segments {
+            let a = ring * segments + seg;
+            let b = ring * segments + (seg + 1) % segments;
+            let (c, d) = (a + segments, b + segments);
+            indices.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+    // Triangles facing up, whichever way the oval turns.
+    let up = |t: &[u32; 3]| {
+        let [a, b, c] = t.map(|i| Vec3::from(positions[i as usize]));
+        (b - a).cross(c - a).y >= 0.0
+    };
+    // (Checked on the outer ring: the inner triangles meet at the centre and have no area.)
+    if !indices.as_chunks::<3>().0.get(((rings - 1) * segments * 2) as usize).is_some_and(up) {
+        for t in indices.as_chunks_mut::<3>().0 {
+            t.swap(1, 2);
+        }
+    }
+    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
+fn spawn_hole(commands: &mut Commands, assets: &RescueAssets, start: Vec2, probe_at: Vec2) {
+    // The hole itself is made by `update_dig`, which reshapes it as it grows.
     // Snow is moved aside, downhill of the hole.
     let side = Vec2::new(if start.x >= probe_at.x { 1.6 } else { -1.6 }, 0.8);
     commands.spawn((
@@ -603,11 +654,14 @@ fn update_transceiver(time: Res<Time>, mut rescue: ResMut<Rescue>, player: Singl
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_dig(
     time: Res<Time>,
     mut rescue: ResMut<Rescue>,
-    mut hole: Query<&mut Transform, (With<DigHole>, Without<SnowPile>)>,
-    mut pile: Query<&mut Transform, (With<SnowPile>, Without<DigHole>)>,
+    hole: Query<&Mesh3d, With<DigHole>>,
+    mut pile: Query<&mut Transform, With<SnowPile>>,
+    mut chunks: Query<(&Transform, &mut Visibility), (With<super::world::DebrisChunk>, Without<SnowPile>)>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut commands: Commands,
     assets: Res<RescueAssets>,
 ) {
@@ -624,18 +678,32 @@ fn update_dig(
     let ratio = dig.good_strokes as f32 / dig.strokes.max(1) as f32;
 
     let probe_at = probe_hit.unwrap_or(dig.start);
-    let length = dig.start.distance(probe_at) + 1.4;
-    for mut t in &mut hole {
-        // A thin patch lying on the slope (the terrain cannot be cut), wider and longer as the
-        // digging goes on.
-        let r = 0.3 + 0.6 * progress;
-        t.scale = Vec3::new(r, 0.04, length * (0.3 + 0.35 * progress));
-        let dir = probe_at - dig.start;
-        let yaw = if dir.length() > 0.1 { dir.x.atan2(dir.y) } else { 0.0 };
-        let mid = (dig.start + probe_at) / 2.0;
-        let normal = Vec3::from(terrain::normal(mid.x, mid.y));
-        t.rotation = Quat::from_rotation_arc(Vec3::Y, normal) * Quat::from_rotation_y(yaw);
-        t.translation = surface(mid) + normal * 0.04;
+    let shape = hole_mesh(dig.start, probe_at, progress);
+    // Snow chunks lying where the hole now is have been dug away.
+    let (along, half) = hole_shape(dig.start, probe_at, progress);
+    let mid = (dig.start + probe_at) / 2.0;
+    for (t, mut visibility) in &mut chunks {
+        let d = Vec2::new(t.translation.x, t.translation.z) - mid;
+        let local = Vec2::new(d.dot(along.perp()) / (half.x + 0.2), d.dot(along) / (half.y + 0.2));
+        if local.length() < 1.0 {
+            visibility.set_if_neq(Visibility::Hidden);
+        }
+    }
+    match hole.single() {
+        Ok(mesh) => {
+            if let Some(mut m) = meshes.get_mut(&mesh.0) {
+                *m = shape;
+            }
+        }
+        Err(_) => {
+            commands.spawn((
+                DigHole,
+                Mesh3d(meshes.add(shape)),
+                MeshMaterial3d(assets.hole_mat.clone()),
+                Transform::default(),
+                DespawnOnExit(AppState::Playing),
+            ));
+        }
     }
     for mut t in &mut pile {
         t.scale = Vec3::new(1.2, 0.5, 1.0) * (0.2 + 1.2 * progress);
@@ -678,4 +746,28 @@ fn update_finish(time: Res<Time>, mut rescue: ResMut<Rescue>, mut next: ResMut<N
 pub fn format_minutes(minutes: f32) -> String {
     let total = (minutes * 60.0).round() as u32;
     format!("{:02}:{:02}", total / 60, total % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::mesh::VertexAttributeValues;
+
+    #[test]
+    fn hole_lies_on_the_snow_and_faces_up() {
+        for (start, probe_at) in [(Vec2::new(0.0, 52.0), Vec2::new(0.5, 50.0)), (Vec2::new(-3.0, 40.0), Vec2::new(-5.0, 41.0))] {
+            let mesh = hole_mesh(start, probe_at, 0.6);
+            let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+                panic!()
+            };
+            for p in pos {
+                assert!((p[1] - terrain::height(p[0], p[2]) - HOLE_LIFT).abs() < 1e-4);
+            }
+            let indices: Vec<usize> = mesh.indices().unwrap().iter().collect();
+            for t in indices.as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|i| Vec3::from(pos[i]));
+                assert!((b - a).cross(c - a).y >= -1e-6, "a triangle faces down");
+            }
+        }
+    }
 }
