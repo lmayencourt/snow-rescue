@@ -12,6 +12,8 @@ pub struct Controls {
     pub axis: Vec2,
     /// Walk slowly, transceiver held close to the snow.
     pub slow: bool,
+    /// The LOW button is on: walk slowly with the transceiver low until it is pressed again.
+    pub hold_low: bool,
 }
 
 /// Discrete player actions.
@@ -23,6 +25,9 @@ pub enum Action {
     Shovel,
     /// Place the pinpoint marker.
     Mark,
+    /// Switch the LOW button: transceiver held low, walking slowly (for touch screens, where
+    /// there is no Shift key).
+    HoldLow,
     /// Start digging, then one shovel stroke.
     Dig,
     /// Probe at this horizontal position.
@@ -84,7 +89,7 @@ fn keyboard_and_joystick(
     if keys.any_pressed([KeyCode::KeyS, KeyCode::ArrowDown]) {
         axis.y -= 1.0;
     }
-    let mut slow = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let mut slow = controls.hold_low || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
 
     // Touch joystick: a touch that starts in the lower-left part of the screen.
     for touch in touches.iter_just_pressed() {

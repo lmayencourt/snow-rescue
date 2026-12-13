@@ -9,7 +9,7 @@ use bevy::{
 
 use super::{
     AppState,
-    input::{Action, Joystick, JOYSTICK_RADIUS},
+    input::{Action, Controls, Joystick, JOYSTICK_RADIUS},
     rescue::{Rescue, Tool, format_minutes},
     ui::*,
 };
@@ -53,6 +53,8 @@ struct Pulse;
 struct ToolButton(Tool);
 #[derive(Component)]
 struct MarkButton;
+#[derive(Component)]
+struct LowButton;
 #[derive(Component)]
 struct DigButton;
 #[derive(Component)]
@@ -151,6 +153,7 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             spawn_action_button(c, "TRANSCEIVER", "1", Action::Transceiver, ToolButton(Tool::Transceiver));
             spawn_action_button(c, "PROBE", "2", Action::Probe, ToolButton(Tool::Probe));
             spawn_action_button(c, "SHOVEL", "3", Action::Shovel, ToolButton(Tool::Shovel));
+            spawn_action_button(c, "LOW", "Shift", Action::HoldLow, LowButton);
             spawn_action_button(c, "MARK", "M", Action::Mark, MarkButton);
             spawn_action_button(c, "DIG", "Space", Action::Dig, DigButton);
         });
@@ -355,7 +358,7 @@ fn hint(rescue: &Rescue) -> String {
                  a straight line."
                 .into(),
             _ if rescue.marker.is_some() => "Marker placed. Take the PROBE (2) and probe around it.".into(),
-            _ => "Under 3 m: slow down (hold Shift, or push the joystick gently) to keep the transceiver low. \
+            _ => "Under 3 m: bring the transceiver low to the snow and walk slowly (hold Shift, or tap LOW). \
                   Find the lowest reading, then place a MARKER (M)."
                 .into(),
         },
@@ -452,8 +455,11 @@ fn update_transceiver_screen(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn update_tools(
     rescue: Res<Rescue>,
+    controls: Res<Controls>,
+    low: Single<(&mut Node, &mut BackgroundColor), (With<LowButton>, Without<ToolButton>, Without<MarkButton>, Without<DigButton>)>,
     mut tools: Query<(&ToolButton, &mut BackgroundColor, &mut Node)>,
     mut mark: Single<&mut Node, (With<MarkButton>, Without<ToolButton>)>,
     dig_button: Single<(&mut Node, &Children), (With<DigButton>, Without<ToolButton>, Without<MarkButton>)>,
@@ -466,7 +472,12 @@ fn update_tools(
             node.display = if rescue.probe_hit.is_some() { Display::Flex } else { Display::None };
         }
     }
-    mark.display = if rescue.searching && rescue.tool == Tool::Transceiver { Display::Flex } else { Display::None };
+    let searching = rescue.searching && rescue.tool == Tool::Transceiver;
+    mark.display = if searching { Display::Flex } else { Display::None };
+    // Lit while the transceiver is low, whichever way (button, Shift or a gentle joystick).
+    let (mut node, mut color) = low.into_inner();
+    node.display = if searching { Display::Flex } else { Display::None };
+    color.0 = if controls.slow { BUTTON_ACTIVE } else { BUTTON };
     let (mut node, children) = dig_button.into_inner();
     node.display = if rescue.tool == Tool::Shovel { Display::Flex } else { Display::None };
     if let Some(&label) = children.first()

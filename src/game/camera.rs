@@ -20,7 +20,7 @@ use bevy::{
 
 use super::{
     AppState, SKY,
-    input::Controls,
+    input::{Controls, Joystick},
     rescue::{Rescue, Tool},
 };
 use crate::sim::terrain;
@@ -88,6 +88,8 @@ const VIEW_DIG: f32 = 8.0;
 /// Height of the view next to the probe, before digging: close enough to pick the spot.
 const VIEW_NEAR_PROBE: f32 = 11.0;
 const VIEW_PROBE: f32 = 6.0;
+/// Closer on touch screens, so the probe spots are far enough apart for a finger.
+const VIEW_PROBE_TOUCH: f32 = 4.2;
 
 /// The ground direction (x, z) for a direction on the screen (`x` right, `y` up), of the same
 /// length.
@@ -204,10 +206,12 @@ fn overview_points(start: Vec2) -> Vec<Vec3> {
     points
 }
 
+#[allow(clippy::too_many_arguments)]
 fn follow_player(
     time: Res<Time>,
     rescue: Res<Rescue>,
     controls: Res<Controls>,
+    joystick: Res<Joystick>,
     mut intro: ResMut<Intro>,
     window: Single<&Window, With<PrimaryWindow>>,
     player: Single<&Transform, (With<super::player::Player>, Without<MainCamera>)>,
@@ -229,7 +233,7 @@ fn follow_player(
             // Centred on the probing grid.
             (Tool::Probe, Some(c)) => {
                 target = Vec3::new(c.x, terrain::height(c.x, c.y), c.y);
-                VIEW_PROBE
+                if joystick.touch_device { VIEW_PROBE_TOUCH } else { VIEW_PROBE }
             }
             _ if rescue.dig.is_some() => VIEW_DIG,
             // After a probe hit, closing in on the probe to choose where to dig: zoom in gradually

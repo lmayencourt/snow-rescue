@@ -35,11 +35,11 @@ cargo test --lib
 | Action | Keyboard | Touch |
 |---|---|---|
 | Walk | W/A/S/D (or arrows) | Joystick, bottom left |
-| Walk slowly, transceiver low | Shift | Push the joystick gently |
+| Walk slowly, transceiver low | Shift, or the LOW button | LOW button (on/off), or push the joystick gently |
 | Transceiver / probe / shovel | 1 / 2 / 3 | Buttons on the right |
 | Place marker | M | MARK |
 | Dig | Space | DIG |
-| Probe | Click a dot | Tap a dot |
+| Probe | Click on the grid | Tap on the grid (the nearest spot not probed yet) |
 
 ## Code layout
 

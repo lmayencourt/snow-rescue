@@ -2,8 +2,11 @@
 //! scenario automatically and saves a screenshot of each step, then exits.
 
 use bevy::{
+    camera::NormalizedRenderTarget,
+    picking::pointer::{Location, PointerAction, PointerId, PointerInput},
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
+    window::{PrimaryWindow, WindowRef},
 };
 
 use super::{
@@ -47,6 +50,9 @@ fn tour(
     rescue: Option<ResMut<Rescue>>,
     mut player: Query<(&mut Player, &mut Transform)>,
     mut exit: MessageWriter<AppExit>,
+    mut pointer: MessageWriter<PointerInput>,
+    camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    window: Query<Entity, With<PrimaryWindow>>,
 ) {
     tour.timer -= time.delta_secs();
     if tour.timer > 0.0 {
@@ -94,21 +100,46 @@ fn tour(
             actions.0.push(Action::Mark);
         }
         10 => actions.0.push(Action::Probe),
-        11 => {
-            actions.0.push(Action::ProbeAt(victim + Vec2::new(0.25, 0.75)));
+        11 | 12 => {
+            // A click a little off a probe spot, as a finger would: the pad over the grid takes
+            // it and probes the nearest spot (victim + (0.25, 0.75)). The pointer moves there
+            // first, then presses.
+            let off = victim + Vec2::new(0.32, 0.81);
+            let ground = Vec3::new(off.x, terrain::height(off.x, off.y), off.y);
+            if let (Ok((camera, view)), Ok(window)) = (camera.single(), window.single())
+                && let Ok(position) = camera.world_to_viewport(view, ground)
+                && let Some(window) = WindowRef::Primary.normalize(Some(window))
+            {
+                let location = Location { target: NormalizedRenderTarget::Window(window), position };
+                let actions = if tour.step == 11 {
+                    vec![PointerAction::Move { delta: Vec2::ZERO }]
+                } else {
+                    vec![PointerAction::Press(PointerButton::Primary), PointerAction::Release(PointerButton::Primary)]
+                };
+                for action in actions {
+                    pointer.write(PointerInput::new(PointerId::Mouse, location.clone(), action));
+                }
+            }
         }
-        12 => actions.0.push(Action::ProbeAt(victim)),
-        13 => shot(&mut commands, "06_probing", &dir),
-        14 => {
+        13 => {
+            if rescue.as_ref().is_some_and(|r| r.probes.is_empty()) {
+                warn!("tour: the click on the probing grid did not probe");
+            }
+            actions.0.push(Action::ProbeAt(victim));
+        }
+        // Waits for the camera to settle back, then shows the grid with both probes.
+        14 => {}
+        15 => shot(&mut commands, "06_probing", &dir),
+        16 => {
             actions.0.push(Action::Shovel);
             if let Some(p) = &mut p {
                 let depth = rescue.as_ref().map(|r| r.scenario.body.depth).unwrap_or(1.0);
                 place(p, victim + Vec2::new(0.0, 1.5 * depth), victim);
             }
         }
-        15 => shot(&mut commands, "07_shovel", &dir),
-        16 => actions.0.push(Action::Dig),
-        17 => {
+        17 => shot(&mut commands, "07_shovel", &dir),
+        18 => actions.0.push(Action::Dig),
+        19 => {
             actions.0.push(Action::Dig);
             if let Some(mut r) = rescue
                 && let Some(d) = &mut r.dig
@@ -116,18 +147,18 @@ fn tour(
                 d.work = d.needed * 0.5;
             }
         }
-        18 => shot(&mut commands, "08_digging", &dir),
-        19 => {
+        20 => shot(&mut commands, "08_digging", &dir),
+        21 => {
             if let Some(mut r) = rescue
                 && let Some(d) = &mut r.dig
             {
                 d.work = d.needed;
             }
         }
-        20 => shot(&mut commands, "09_uncovered", &dir),
-        21..=23 => {}
-        24 => shot(&mut commands, "10_debrief", &dir),
-        26 => {
+        22 => shot(&mut commands, "09_uncovered", &dir),
+        23..=25 => {}
+        26 => shot(&mut commands, "10_debrief", &dir),
+        28 => {
             exit.write(AppExit::Success);
         }
         _ => {}

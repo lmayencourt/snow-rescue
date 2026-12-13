@@ -120,9 +120,9 @@ The game must be playable in a desktop browser **and** in a phone / tablet brows
 | Action | Keyboard + mouse | Touch |
 |---|---|---|
 | Move | WASD / arrow keys | Virtual joystick / d-pad (bottom left) |
-| Move slowly (fine search) | Hold Shift | Joystick pushed only slightly, or a "slow" toggle button |
+| Move slowly (fine search) | Hold Shift | LOW toggle button, or joystick pushed only slightly |
 | Switch tool | 1 / 2 / 3 | Tool buttons (bottom right) |
-| Probe / dig | Mouse click on the snow | Tap on the snow |
+| Probe / dig | Mouse click on the snow | Tap on the snow: probes at the nearest spot of the grid not probed yet (within 30 cm), with a closer view on touch screens |
 | Place marker | M | Marker button |
 | Transceiver close-up | Tab | Tap on the transceiver icon |
 

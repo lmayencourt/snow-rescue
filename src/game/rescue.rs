@@ -1,10 +1,10 @@
 //! The rescue itself: clock, transceiver, marker, probing and digging.
 
-use bevy::prelude::*;
+use bevy::{asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology};
 
 use super::{
     AppState,
-    input::{Action, Actions},
+    input::{Action, Actions, Controls},
     player::Player,
     rocks,
     look::{self, LookMaterials},
@@ -165,6 +165,8 @@ pub struct RescueAssets {
     arrow_head: Handle<Mesh>,
     arrow_shaft: Handle<Mesh>,
     hole_mat: Handle<StandardMaterial>,
+    /// Invisible, for the probing pad.
+    pad_mat: Handle<StandardMaterial>,
     /// Shapes of the snow chunks thrown off the shovel.
     chunks: Vec<Handle<Mesh>>,
     snow_mat: Handle<StandardMaterial>,
@@ -174,6 +176,10 @@ pub struct RescueAssets {
 
 #[derive(Component)]
 pub struct ProbeDot(pub Vec2);
+
+/// An invisible surface over the probing grid that takes the taps and clicks (see `on_pad_pressed`).
+#[derive(Component)]
+struct ProbePad;
 
 #[derive(Component)]
 struct MarkerFlag;
@@ -227,6 +233,12 @@ fn load_assets(
         // Baked objects (see `look`): colours and light are in the meshes.
         // The hole: deep blue shade on the snow, coloured by its vertices, soft at the rim.
         hole_mat: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, alpha_mode: AlphaMode::Blend, ..default() }),
+        pad_mat: materials.add(StandardMaterial {
+            base_color: Color::NONE,
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        }),
         chunks: {
             let mut rng = Rng::new(9);
             (0..6)
@@ -361,13 +373,17 @@ fn surface(p: Vec2) -> Vec3 {
     Vec3::new(p.x, terrain::height(p.x, p.y), p.y)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_actions(
     mut commands: Commands,
     mut actions: ResMut<Actions>,
     mut rescue: ResMut<Rescue>,
     player: Single<&Transform, With<Player>>,
     assets: Res<RescueAssets>,
-    dots: Query<Entity, With<ProbeDot>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    dots: Query<(Entity, &ProbeDot)>,
+    pad: Query<Entity, With<ProbePad>>,
+    mut controls: ResMut<Controls>,
     mut flag: Query<&mut Transform, (With<MarkerFlag>, Without<Player>)>,
 ) {
     let pos = Vec2::new(player.translation.x, player.translation.z);
@@ -388,7 +404,7 @@ fn handle_actions(
                     rescue.say("Transceiver in SEARCH mode.");
                 }
                 rescue.tool = Tool::Transceiver;
-                despawn_dots(&mut commands, &dots);
+                despawn_dots(&mut commands, &dots, &pad);
             }
             Action::Probe => {
                 if !rescue.searching {
@@ -405,7 +421,8 @@ fn handle_actions(
                 rescue.record.pinpoint_error = Some(center.distance(Vec2::new(tx.x, tx.z)));
                 rescue.set_phase(Phase::Probing);
                 rescue.probe_center = Some(center);
-                spawn_dots(&mut commands, &assets, center);
+                controls.hold_low = false;
+                spawn_dots(&mut commands, &mut meshes, &assets, center);
             }
             Action::Shovel => {
                 if rescue.probe_hit.is_none() {
@@ -414,7 +431,8 @@ fn handle_actions(
                 }
                 if rescue.tool != Tool::Shovel {
                     rescue.tool = Tool::Shovel;
-                    despawn_dots(&mut commands, &dots);
+                    controls.hold_low = false;
+                    despawn_dots(&mut commands, &dots, &pad);
                 }
             }
             Action::Mark => {
@@ -448,6 +466,11 @@ fn handle_actions(
                 }
                 rescue.probe_busy = 0.6;
                 rescue.record.probe_count += 1;
+                for (entity, dot) in &dots {
+                    if dot.0.distance(at) < 0.01 {
+                        commands.entity(entity).despawn();
+                    }
+                }
                 let hit = rescue.scenario.body.probe(at);
                 rescue.probes.push((at, hit.is_some()));
                 // The probe stays in the snow on a hit; a miss leaves a small hole.
@@ -470,6 +493,11 @@ fn handle_actions(
                     }
                     Some(depth) => rescue.say(format!("Hit again at {depth:.1} m.")),
                     None => rescue.say("Nothing. Keep probing in a spiral, 25 cm apart."),
+                }
+            }
+            Action::HoldLow => {
+                if rescue.searching && rescue.tool == Tool::Transceiver {
+                    controls.hold_low = !controls.hold_low;
                 }
             }
             Action::Dig => {
@@ -520,36 +548,76 @@ fn handle_actions(
     }
 }
 
-fn spawn_dots(commands: &mut Commands, assets: &RescueAssets, center: Vec2) {
+/// How far from a tap or click the probe spot may be, metres: a little more than the grid
+/// spacing, so any tap on the grid finds a spot.
+const PROBE_TAP_REACH: f32 = 0.3;
+
+fn spawn_dots(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &RescueAssets, center: Vec2) {
     for p in probe::grid(center, 1.5) {
-        commands
-            .spawn((
-                ProbeDot(p),
-                Mesh3d(assets.dot.clone()),
-                MeshMaterial3d(assets.dot_mat.clone()),
-                Transform::from_translation(surface(p) + Vec3::Y * 0.03),
-                Pickable::default(),
-                DespawnOnExit(AppState::Playing),
-            ))
-            .observe(on_dot_pressed);
+        commands.spawn((
+            ProbeDot(p),
+            Mesh3d(assets.dot.clone()),
+            MeshMaterial3d(assets.dot_mat.clone()),
+            Transform::from_translation(surface(p) + Vec3::Y * 0.03),
+            DespawnOnExit(AppState::Playing),
+        ));
+    }
+    // The dots are too small to hit with a finger: taps land on a pad over the whole grid,
+    // which probes at the nearest spot not probed yet.
+    commands
+        .spawn((
+            ProbePad,
+            Mesh3d(meshes.add(pad_mesh(center, 1.5 + PROBE_TAP_REACH))),
+            MeshMaterial3d(assets.pad_mat.clone()),
+            Pickable::default(),
+            DespawnOnExit(AppState::Playing),
+        ))
+        .observe(on_pad_pressed);
+}
+
+/// A square over the snow around `center`, `half` metres each way, following the surface.
+fn pad_mesh(center: Vec2, half: f32) -> Mesh {
+    let step = 0.25;
+    let n = (2.0 * half / step).ceil() as u32 + 1;
+    let mut positions = Vec::new();
+    for j in 0..n {
+        for i in 0..n {
+            let p = center - Vec2::splat(half) + Vec2::new(i as f32, j as f32) * step;
+            positions.push([p.x, terrain::height(p.x, p.y) + 0.04, p.y]);
+        }
+    }
+    let mut indices = Vec::new();
+    for j in 0..n - 1 {
+        for i in 0..n - 1 {
+            let a = j * n + i;
+            let (b, c) = (a + 1, a + n);
+            // Counter-clockwise when seen from above.
+            indices.extend_from_slice(&[a, c, b, b, c, c + 1]);
+        }
+    }
+    // Kept in the main world too: picking casts rays against it there.
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
+/// The probe spot for a tap at `at`: the nearest dot still there, if close enough.
+fn nearest_dot(at: Vec2, dots: impl IntoIterator<Item = Vec2>) -> Option<Vec2> {
+    dots.into_iter()
+        .filter(|d| d.distance(at) <= PROBE_TAP_REACH)
+        .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
+}
+
+fn on_pad_pressed(press: On<PointerPress>, dots: Query<&ProbeDot>, mut actions: ResMut<Actions>) {
+    let Some(hit) = press.hit.position.filter(|_| press.button == PointerButton::Primary) else { return };
+    if let Some(at) = nearest_dot(Vec2::new(hit.x, hit.z), dots.iter().map(|d| d.0)) {
+        actions.0.push(Action::ProbeAt(at));
     }
 }
 
-fn on_dot_pressed(
-    press: On<PointerPress>,
-    mut commands: Commands,
-    dots: Query<&ProbeDot>,
-    mut actions: ResMut<Actions>,
-) {
-    if let Ok(dot) = dots.get(press.entity) {
-        actions.0.push(Action::ProbeAt(dot.0));
-        commands.entity(press.entity).despawn();
-    }
-}
-
-fn despawn_dots(commands: &mut Commands, dots: &Query<Entity, With<ProbeDot>>) {
-    for dot in dots {
-        commands.entity(dot).despawn();
+fn despawn_dots(commands: &mut Commands, dots: &Query<(Entity, &ProbeDot)>, pad: &Query<Entity, With<ProbePad>>) {
+    for entity in dots.iter().map(|(e, _)| e).chain(pad) {
+        commands.entity(entity).despawn();
     }
 }
 
@@ -569,7 +637,6 @@ fn hole_shape(start: Vec2, probe_at: Vec2, progress: f32) -> (Vec2, Vec2) {
 /// out at the rim. In world coordinates.
 fn hole_mesh(start: Vec2, probe_at: Vec2, progress: f32) -> Mesh {
     let (along, half) = hole_shape(start, probe_at, progress);
-    use bevy::{asset::RenderAssetUsages, mesh::Indices, render::render_resource::PrimitiveTopology};
     let across = along.perp();
     let mid = (start + probe_at) / 2.0;
     let (rings, segments) = (6u32, 20u32);
@@ -795,6 +862,37 @@ pub fn format_minutes(minutes: f32) -> String {
 mod tests {
     use super::*;
     use bevy::mesh::VertexAttributeValues;
+
+    #[test]
+    fn a_tap_probes_the_nearest_free_spot() {
+        let center = Vec2::new(3.0, 40.0);
+        let mut dots = probe::grid(center, 1.5);
+        // A tap between spots takes the nearest one.
+        let tap = center + Vec2::new(0.3, 0.06);
+        assert_eq!(nearest_dot(tap, dots.iter().copied()), Some(center + Vec2::new(0.25, 0.0)));
+        // That spot probed, the same tap takes a neighbour instead of nothing.
+        dots.retain(|d| d.distance(center + Vec2::new(0.25, 0.0)) > 0.01);
+        let next = nearest_dot(tap, dots.iter().copied()).unwrap();
+        assert!(next.distance(tap) <= PROBE_TAP_REACH);
+        // Off the grid: nothing.
+        assert_eq!(nearest_dot(center + Vec2::new(2.5, 0.0), dots.iter().copied()), None);
+    }
+
+    #[test]
+    fn probing_pad_covers_the_grid_on_the_snow() {
+        let center = Vec2::new(-4.0, 55.0);
+        let mesh = pad_mesh(center, 1.5 + PROBE_TAP_REACH);
+        let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
+        let (min, max) = pos.iter().fold((Vec2::MAX, Vec2::MIN), |(lo, hi), p| {
+            (lo.min(Vec2::new(p[0], p[2])), hi.max(Vec2::new(p[0], p[2])))
+        });
+        for dot in probe::grid(center, 1.5) {
+            assert!(dot.cmpge(min + PROBE_TAP_REACH - 0.01).all() && dot.cmple(max - PROBE_TAP_REACH + 0.01).all());
+        }
+        for p in pos {
+            assert!((p[1] - terrain::height(p[0], p[2]) - 0.04).abs() < 1e-4);
+        }
+    }
 
     #[test]
     fn hole_lies_on_the_snow_and_faces_up() {
