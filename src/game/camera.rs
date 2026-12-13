@@ -5,6 +5,10 @@
 //! diagonally up the slope (looking down it would see the snow at a grazing angle) and never
 //! turns. The controls and the transceiver arrow work in screen directions (`screen_to_ground`).
 //! The view zooms in for probing and digging.
+//!
+//! A scenario opens on an overview of the whole avalanche (its size, which way it ran, where the
+//! rescuer stands), then after a few seconds (or at the rescuer's first step) the camera glides
+//! down to the rescuer.
 
 use bevy::{
     camera::ScalingMode,
@@ -16,6 +20,7 @@ use bevy::{
 
 use super::{
     AppState, SKY,
+    input::Controls,
     rescue::{Rescue, Tool},
 };
 use crate::sim::terrain;
@@ -32,6 +37,9 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Startup, spawn_camera)
         .add_systems(OnEnter(AppState::Title), perspective)
         .add_systems(OnEnter(AppState::Playing), isometric)
+        .add_systems(OnEnter(AppState::Playing), |mut commands: Commands| {
+            commands.insert_resource(Intro { overview: OVERVIEW_SECONDS, snap: true });
+        })
         .add_systems(OnEnter(AppState::Debrief), top_down)
         .add_systems(Update, title_view.run_if(in_state(AppState::Title)))
         .add_systems(
@@ -63,6 +71,17 @@ fn perspective(camera: Single<(&mut Projection, &mut DistanceFog), With<MainCame
         falloff: FogFalloff::Linear { start: 90.0, end: 340.0 },
         ..default()
     };
+}
+
+/// How long a scenario shows the whole avalanche before moving to the rescuer.
+const OVERVIEW_SECONDS: f32 = 3.0;
+
+/// Start of a scenario: seconds left showing the whole avalanche, and whether the camera should
+/// jump to its place this frame instead of moving there.
+#[derive(Resource)]
+struct Intro {
+    overview: f32,
+    snap: bool,
 }
 
 /// Horizontal direction the camera looks along while playing (x, z): diagonally uphill.
@@ -125,39 +144,90 @@ fn title_view(time: Res<Time>, mut camera: Single<&mut Transform, With<MainCamer
     **camera = Transform::from_translation(eye).looking_at(target, Vec3::Y);
 }
 
+/// Direction the camera looks along while playing.
+fn iso_look() -> Vec3 {
+    Vec3::new(ISO_FORWARD.x * ISO_PITCH.cos(), -ISO_PITCH.sin(), ISO_FORWARD.y * ISO_PITCH.cos())
+}
+
+/// Centre and view height that show all `points` with a margin, on a screen of this aspect
+/// (width / height).
+fn frame(points: &[Vec3], aspect: f32) -> (Vec3, f32) {
+    let look = iso_look();
+    let right = Vec3::new(-ISO_FORWARD.y, 0.0, ISO_FORWARD.x);
+    let up = right.cross(look);
+    let (mut min, mut max) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for p in points {
+        let s = Vec2::new(p.dot(right), p.dot(up));
+        min = min.min(s);
+        max = max.max(s);
+    }
+    let mid = (min + max) / 2.0;
+    let size = max - min;
+    // At the points' mean depth, so the camera stays well clear of them.
+    let depth = points.iter().map(|p| p.dot(look)).sum::<f32>() / points.len().max(1) as f32;
+    (right * mid.x + up * mid.y + look * depth, size.y.max(size.x / aspect.max(0.1)) * 1.15)
+}
+
+/// What the overview shows: the debris area and the rescuer at the start.
+fn overview_points(start: Vec2) -> Vec<Vec3> {
+    let ground = |x: f32, z: f32| Vec3::new(x, terrain::height(x, z), z);
+    let mut points = Vec::new();
+    for x in [terrain::DEBRIS_MIN_X, terrain::DEBRIS_MAX_X] {
+        for z in [terrain::DEBRIS_MIN_Z, terrain::DEBRIS_MAX_Z] {
+            points.push(ground(x, z));
+        }
+    }
+    points.push(ground(start.x, start.y) + Vec3::Y * 2.0);
+    points
+}
+
 fn follow_player(
     time: Res<Time>,
     rescue: Res<Rescue>,
+    controls: Res<Controls>,
+    mut intro: ResMut<Intro>,
+    window: Single<&Window, With<PrimaryWindow>>,
     player: Single<&Transform, (With<super::player::Player>, Without<MainCamera>)>,
     camera: Single<(&mut Transform, &mut Projection), With<MainCamera>>,
-    mut initialised: Local<bool>,
 ) {
     let (mut camera, mut projection) = camera.into_inner();
-    let mut target = player.translation;
-    let view = match (rescue.tool, rescue.probe_center) {
-        // Centred on the probing grid.
-        (Tool::Probe, Some(c)) => {
-            target = Vec3::new(c.x, terrain::height(c.x, c.y), c.y);
-            VIEW_PROBE
-        }
-        _ if rescue.dig.is_some() => VIEW_DIG,
-        _ => VIEW_WALK,
+    // The overview ends after a few seconds, or as soon as the rescuer moves (or does anything
+    // else than switching the transceiver on).
+    intro.overview -= time.delta_secs();
+    if controls.axis.length() > 0.1 || rescue.tool != Tool::Transceiver || rescue.is_over() {
+        intro.overview = 0.0;
+    }
+    let (target, view) = if intro.overview > 0.0 {
+        let aspect = window.width() / window.height().max(1.0);
+        frame(&overview_points(rescue.scenario.start), aspect)
+    } else {
+        let mut target = player.translation;
+        let view = match (rescue.tool, rescue.probe_center) {
+            // Centred on the probing grid.
+            (Tool::Probe, Some(c)) => {
+                target = Vec3::new(c.x, terrain::height(c.x, c.y), c.y);
+                VIEW_PROBE
+            }
+            _ if rescue.dig.is_some() => VIEW_DIG,
+            _ => VIEW_WALK,
+        };
+        // Aim at the rescuer's waist.
+        (target + Vec3::Y * 0.8, view)
     };
-    // Aim at the rescuer's waist.
-    let target = target + Vec3::Y * 0.8;
-    let look = Vec3::new(ISO_FORWARD.x * ISO_PITCH.cos(), -ISO_PITCH.sin(), ISO_FORWARD.y * ISO_PITCH.cos());
+    let look = iso_look();
     let eye = target - look * ISO_DISTANCE;
 
-    // Snap on the first frame of a scenario, then follow smoothly.
-    let snap = !*initialised || camera.translation.distance(eye) > 40.0;
-    *initialised = true;
-    let k = if snap { 1.0 } else { 1.0 - (-6.0 * time.delta_secs()).exp() };
-    camera.translation = camera.translation.lerp(eye, k);
+    // Jump there at the start of a scenario, then move smoothly: from the overview, the zoom
+    // takes a second or two, so the rescuer is followed down from the whole avalanche.
+    let snap = std::mem::take(&mut intro.snap);
+    let dt = time.delta_secs();
+    let ease = |rate: f32| if snap { 1.0 } else { 1.0 - (-rate * dt).exp() };
+    camera.translation = camera.translation.lerp(eye, ease(4.0));
     camera.look_to(look, Vec3::Y);
     if let Projection::Orthographic(ortho) = &mut *projection
         && let ScalingMode::FixedVertical { viewport_height } = &mut ortho.scaling_mode
     {
-        *viewport_height += (view - *viewport_height) * if snap { 1.0 } else { 1.0 - (-4.0 * time.delta_secs()).exp() };
+        *viewport_height += (view - *viewport_height) * ease(2.5);
     }
 }
 
@@ -188,6 +258,24 @@ mod tests {
             // Clockwise from up, as the arrow turns.
             let stick = Vec2::new(a.sin(), a.cos());
             assert!((screen_angle(screen_to_ground(stick)) - a).abs() < 1e-4, "{a}");
+        }
+    }
+
+    #[test]
+    fn overview_frames_the_whole_avalanche() {
+        let points = overview_points(Vec2::new(5.0, -3.0));
+        let look = iso_look();
+        let right = Vec3::new(-ISO_FORWARD.y, 0.0, ISO_FORWARD.x);
+        let up = right.cross(look);
+        for aspect in [0.5, 1.0, 16.0 / 9.0] {
+            let (center, height) = frame(&points, aspect);
+            let eye = center - look * ISO_DISTANCE;
+            for p in &points {
+                let d = *p - eye;
+                assert!(d.dot(up).abs() < height / 2.0, "{p} above or below the view");
+                assert!(d.dot(right).abs() < height * aspect / 2.0, "{p} left or right of the view");
+                assert!(d.dot(look) > 1.0, "{p} behind the camera");
+            }
         }
     }
 }
