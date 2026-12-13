@@ -94,13 +94,19 @@ fn follow_player(
     mut initialised: Local<bool>,
 ) {
     let (player, transform) = *player;
-    let p = transform.translation;
+    let mut p = transform.translation;
+    // While probing, centred on the probing grid.
+    if rescue.tool == Tool::Probe
+        && let Some(c) = rescue.probe_center
+    {
+        p = Vec3::new(c.x, terrain::height(c.x, c.y), c.y);
+    }
     let f = player.facing();
     let forward = Vec3::new(f.x, 0.0, f.y);
     let right = Vec3::new(-f.y, 0.0, f.x);
     let (back, side, up, look_ahead) = match (rescue.tool, rescue.dig.is_some()) {
-        // Nearly top-down view of the probing grid (the player is hidden meanwhile).
-        (Tool::Probe, _) => (0.6, 0.0, 3.0, 0.3),
+        // Steep view of the probing grid, with the rescuer waiting at the bottom of the screen.
+        (Tool::Probe, _) => (2.6, 0.0, 4.2, -0.1),
         // Over the shoulder, so the player does not hide the hole.
         (Tool::Shovel, true) => (1.5, 2.0, 6.0, 1.0),
         // Top-down, tilted about 60° so the figure still reads; more room ahead than behind.

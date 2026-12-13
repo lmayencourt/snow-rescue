@@ -1,0 +1,341 @@
+//! The rescuer at work: probing and shovelling animations, and the tools held in hand.
+//!
+//! The figure (see `player`) is posed from what the rescue is doing:
+//!
+//! * Probing: the rescuer waits just behind the probing grid, so it stays clear. On each strike
+//!   they step to the spot, lift the probe and push it down into the snow, then pull it out (or
+//!   leave it in on a hit) and step back.
+//! * Shovelling: each stroke chops the blade forward into the snow, lifts the load and throws it
+//!   to the side, then comes back to the ready position.
+//!
+//! A pose gives where the figure stands, how much it bends, and where the tools are; the hands
+//! reach the tool handles with a small two-joint solver (`reach`).
+
+use bevy::prelude::*;
+
+use super::{
+    rescue::{Rescue, Tool},
+    toon::{self, ToonMaterials},
+};
+use crate::sim::terrain;
+
+/// Probe held in the hands. Its origin is the top of the probe.
+#[derive(Component)]
+pub struct HeldProbe;
+
+/// Shovel held in the hands. Its origin is the grip; the shaft runs down local -y to the blade.
+#[derive(Component)]
+pub struct HeldShovel;
+
+/// Snow on the shovel blade, shown while a load is lifted.
+#[derive(Component)]
+pub struct ShovelLoad;
+
+/// Length of the probe out of the snow when held, metres.
+const PROBE_SHOWN: f32 = 1.3;
+/// From the grip to the middle of the blade.
+const SHOVEL_LENGTH: f32 = 0.8;
+/// From the grip down the shaft to the left hand.
+const LEFT_HAND: f32 = 0.28;
+/// Horizontal distance from the feet to the probe in the hands.
+const PROBE_REACH: f32 = 0.38;
+/// Where the rescuer waits while probing: this far behind the grid centre.
+const PROBE_WAIT: f32 = 1.85;
+/// Walking speed between probe strikes, m/s.
+const PROBE_STEP_SPEED: f32 = 3.5;
+/// Duration of a probe strike (lift, push, pull out), then of the pause after it.
+const STRIKE_TIME: f32 = 0.7;
+const STRIKE_PAUSE: f32 = 0.35;
+/// Duration of a shovel stroke. Strokes can come every 0.4 s; a new one restarts it.
+const STROKE_TIME: f32 = 0.5;
+
+/// Animation state of the work, kept in the player.
+#[derive(Debug, Default)]
+pub struct Work {
+    /// Probe strikes already animated.
+    probes_seen: usize,
+    /// Current strike: where, whether it hit, and seconds since the probe started going down
+    /// (`None` while walking there).
+    strike: Option<(Vec2, bool, Option<f32>)>,
+    /// Where the figure stands and which way it faces (world x, z and yaw), while probing.
+    stand: Option<(Vec2, f32)>,
+    /// Smoothed shovel pose, so a new stroke does not jump.
+    shovel: Option<ShovelPose>,
+}
+
+/// What the figure does this frame, for `player::animate_player`. Positions are in the frame of
+/// the figure (it looks towards -z), with heights above its feet.
+#[derive(Debug)]
+pub struct Pose {
+    /// Where the figure stands relative to the player's position, in the player's frame (x, z),
+    /// and how it is turned from the player's heading.
+    pub offset: Vec2,
+    pub yaw: f32,
+    /// Height of the ground there above the ground at the player's position.
+    pub ground: f32,
+    /// Walking speed of the feet, m/s, when the figure steps around on its own.
+    pub stepping: f32,
+    /// How far the hips go down (knees bent), the torso leans forward and twists (to the left).
+    pub dip: f32,
+    pub lean: f32,
+    pub twist: f32,
+    /// Targets of the left and right hands, if they hold something.
+    pub hands: Option<[Vec3; 2]>,
+    pub probe: Option<Transform>,
+    pub shovel: Option<Transform>,
+    pub load: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ShovelPose {
+    grip: Vec3,
+    /// Shaft tilt forward from hanging straight down, and turn to the left.
+    tilt: f32,
+    turn: f32,
+    dip: f32,
+    lean: f32,
+    twist: f32,
+}
+
+impl ShovelPose {
+    const fn new(grip: Vec3, tilt: f32, turn: f32, dip: f32, lean: f32, twist: f32) -> Self {
+        Self { grip, tilt, turn, dip, lean, twist }
+    }
+
+    fn lerp(self, o: Self, t: f32) -> Self {
+        Self {
+            grip: self.grip.lerp(o.grip, t),
+            tilt: self.tilt.lerp(o.tilt, t),
+            turn: self.turn.lerp(o.turn, t),
+            dip: self.dip.lerp(o.dip, t),
+            lean: self.lean.lerp(o.lean, t),
+            twist: self.twist.lerp(o.twist, t),
+        }
+    }
+}
+
+// Shovel key poses. Negative turns and twists face the right, where the snow is thrown.
+// The figure's arms are short for its height, so it bends well over the shovel, as a real
+// rescuer does. Both hands stay within reach along the whole stroke.
+const CARRY: ShovelPose = ShovelPose::new(Vec3::new(0.0, 1.2, 0.0), 0.35, 0.0, 0.0, 0.05, 0.0);
+const READY: ShovelPose = ShovelPose::new(Vec3::new(0.0, 0.82, -0.12), 0.6, 0.0, 0.2, 0.6, 0.0);
+const CHOP: ShovelPose = ShovelPose::new(Vec3::new(0.0, 0.72, -0.2), 0.95, 0.0, 0.24, 0.7, 0.0);
+const THROW: ShovelPose = ShovelPose::new(Vec3::new(0.0, 1.15, -0.15), 0.45, -0.9, 0.06, 0.1, -0.5);
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Piecewise smooth curve through `keys` (time, value), times increasing.
+fn keyframes<T: Copy>(keys: &[(f32, T)], t: f32, lerp: impl Fn(T, T, f32) -> T) -> T {
+    for pair in keys.windows(2) {
+        let ((t0, a), (t1, b)) = (pair[0], pair[1]);
+        if t <= t1 {
+            return lerp(a, b, smooth((t - t0) / (t1 - t0)));
+        }
+    }
+    keys[keys.len() - 1].1
+}
+
+impl Work {
+    /// Advances the animation and returns the pose, or `None` for the normal walk.
+    /// `position` and `yaw` are the player's own.
+    pub fn update(&mut self, rescue: &Rescue, position: Vec2, yaw: f32, dt: f32) -> Option<Pose> {
+        match rescue.tool {
+            Tool::Probe => {
+                self.shovel = None;
+                Some(self.probing(rescue, position, yaw, dt))
+            }
+            Tool::Shovel => {
+                self.stand = None;
+                self.strike = None;
+                self.probes_seen = rescue.probes.len();
+                Some(self.shovelling(rescue, position, yaw, dt))
+            }
+            Tool::Transceiver => {
+                *self = Work { probes_seen: rescue.probes.len(), ..default() };
+                None
+            }
+        }
+    }
+
+    fn probing(&mut self, rescue: &Rescue, position: Vec2, yaw: f32, dt: f32) -> Pose {
+        let facing = Vec2::new(yaw.sin(), yaw.cos());
+        let center = rescue.probe_center.unwrap_or(position);
+        // A new strike: go there (a later click replaces an earlier one not yet done).
+        if rescue.probes.len() > self.probes_seen {
+            self.probes_seen = rescue.probes.len();
+            if let Some(&(at, hit)) = rescue.probes.last() {
+                self.strike = Some((at, hit, None));
+            }
+        }
+
+        // Where to stand: behind the probe spot, facing it from the waiting place, or back there.
+        let wait = center - facing * PROBE_WAIT;
+        let (goal, goal_yaw) = match self.strike {
+            Some((at, _, _)) => {
+                let dir = (at - wait).normalize_or(facing);
+                (at - dir * PROBE_REACH, dir.x.atan2(dir.y))
+            }
+            None => (wait, yaw),
+        };
+        let (stand, face) = self.stand.get_or_insert((position, yaw));
+        let to_goal = goal - *stand;
+        let step = (PROBE_STEP_SPEED * dt).min(to_goal.length());
+        *stand += to_goal.normalize_or_zero() * step;
+        let turn = (goal_yaw - *face + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+        *face += turn * (1.0 - (-12.0 * dt).exp());
+        let (stand, face) = (*stand, *face);
+        let stepping = if dt > 0.0 { step / dt } else { 0.0 };
+        let arrived = to_goal.length() < 0.02;
+
+        // The strike itself, once there.
+        let mut top = 1.25;
+        let mut holding = rescue.probe_hit.is_none();
+        if let Some((_, hit, clock)) = &mut self.strike {
+            if clock.is_none() && arrived {
+                *clock = Some(0.0);
+            }
+            holding = true;
+            if let Some(t) = clock {
+                *t += dt;
+                top = keyframes(&[(0.0, 1.25), (0.2, 1.42), (0.42, 0.85), (STRIKE_TIME, 1.25)], *t, f32::lerp);
+                // On a hit the probe stays in the snow (`rescue` shows it there).
+                holding = !(*hit && *t > 0.42);
+            }
+        }
+        if self.strike.is_some_and(|(_, _, clock)| clock.is_some_and(|t| t > STRIKE_TIME + STRIKE_PAUSE)) {
+            self.strike = None;
+        }
+        // Bend down with the probe: knees, then back.
+        let down = ((1.25 - top) / 0.4).clamp(0.0, 1.0);
+        let probe = Vec3::new(0.0, top, -PROBE_REACH);
+        let hands = [probe + Vec3::new(-0.03, -0.22, 0.0), probe + Vec3::new(0.03, -0.02, 0.0)];
+
+        let local = Vec2::from_angle(yaw).rotate(stand - position);
+        Pose {
+            // The player's frame: x right, z back; `from_angle(yaw)` turns world (x, z) into it.
+            offset: Vec2::new(-local.x, -local.y),
+            yaw: face - yaw,
+            ground: terrain::height(stand.x, stand.y) - terrain::height(position.x, position.y),
+            stepping,
+            dip: 0.18 * down,
+            lean: 0.25 + 0.35 * down,
+            twist: 0.0,
+            hands: holding.then_some(hands),
+            probe: holding.then(|| Transform::from_translation(probe)),
+            shovel: None,
+            load: false,
+        }
+    }
+
+    fn shovelling(&mut self, rescue: &Rescue, position: Vec2, yaw: f32, dt: f32) -> Pose {
+        let (target, stroke, face) = match &rescue.dig {
+            Some(dig) => {
+                // Facing the probe, where the hole goes.
+                let dir = rescue.probe_hit.map(|p| p - position).filter(|d| d.length() > 0.1);
+                let face = dir.map_or(yaw, |d| d.x.atan2(d.y));
+                let t = dig.last_stroke.map_or(1.0, |(_, age)| age / STROKE_TIME);
+                let pose = keyframes(&[(0.0, READY), (0.35, CHOP), (0.7, THROW), (1.0, READY)], t, ShovelPose::lerp);
+                (pose, Some(t), face)
+            }
+            None => (CARRY, None, yaw),
+        };
+        let pose = self.shovel.get_or_insert(target);
+        *pose = pose.lerp(target, 1.0 - (-25.0 * dt).exp());
+        let p = *pose;
+
+        let rotation = Quat::from_rotation_y(p.turn) * Quat::from_rotation_x(p.tilt);
+        let left = p.grip + rotation * Vec3::new(0.0, -LEFT_HAND, 0.0);
+        Pose {
+            offset: Vec2::ZERO,
+            yaw: face - yaw,
+            ground: 0.0,
+            stepping: 0.0,
+            dip: p.dip,
+            lean: p.lean,
+            twist: p.twist,
+            hands: Some([left, p.grip]),
+            probe: None,
+            shovel: Some(Transform::from_translation(p.grip).with_rotation(rotation)),
+            load: stroke.is_some_and(|t| (0.4..0.75).contains(&t)),
+        }
+    }
+}
+
+/// Rotations of the shoulder and elbow that put the hand on `hand`, given the shoulder's
+/// position: both in the torso's frame. The elbow bends forward, like a real one.
+pub fn reach(shoulder: Vec3, hand: Vec3, segment: f32) -> (Quat, Quat) {
+    let d = hand - shoulder;
+    let length = d.length().clamp(0.05, 2.0 * segment - 1e-3);
+    let u = d.normalize_or(Vec3::NEG_Y);
+    // Swing forward, then sideways, so the arm hangs along `u`; then fold the elbow.
+    let forward = (-u.z).atan2(-u.y);
+    let side = u.x.clamp(-1.0, 1.0).asin();
+    let bend = (length / (2.0 * segment)).acos();
+    (
+        Quat::from_rotation_x(forward) * Quat::from_rotation_z(side) * Quat::from_rotation_x(-bend),
+        Quat::from_rotation_x(2.0 * bend),
+    )
+}
+
+/// Spawns the held tools under the figure's pelvis. They start hidden.
+pub fn spawn_tools(pelvis: &mut ChildSpawnerCommands, meshes: &mut Assets<Mesh>, toon: &ToonMaterials) {
+    let mut part = |shape: Mesh, color: Color| meshes.add(toon::mesh(shape, color, Quat::IDENTITY));
+    let metal = Color::srgb(0.72, 0.74, 0.8);
+    let probe = part(Cylinder::new(0.012, PROBE_SHOWN).into(), metal);
+    let shaft = part(Cylinder::new(0.018, SHOVEL_LENGTH - 0.12).into(), Color::srgb(0.2, 0.2, 0.25));
+    let grip = part(Cuboid::new(0.11, 0.03, 0.03).into(), Color::srgb(0.2, 0.2, 0.25));
+    let blade = part(Cuboid::new(0.22, 0.28, 0.025).into(), Color::srgb(0.9, 0.25, 0.2));
+    let snow = part(Sphere::new(0.09).mesh().ico(1).unwrap(), Color::srgb(0.95, 0.97, 1.0));
+
+    pelvis.spawn((HeldProbe, Transform::default(), Visibility::Hidden)).with_children(|p| {
+        // Thin like the probes left in the snow, so no outline.
+        p.spawn((toon::object(probe, toon), Transform::from_xyz(0.0, -PROBE_SHOWN / 2.0, 0.0)));
+    });
+    pelvis.spawn((HeldShovel, Transform::default(), Visibility::Hidden)).with_children(|s| {
+        s.spawn((toon::object(shaft, toon), Transform::from_xyz(0.0, -(SHOVEL_LENGTH - 0.12) / 2.0, 0.0)));
+        toon::spawn_outlined(s, grip, toon, Transform::default(), 0.15);
+        toon::spawn_outlined(s, blade, toon, Transform::from_xyz(0.0, -SHOVEL_LENGTH, 0.0), 0.08);
+        // The load sits in the scoop, on the front of the blade.
+        s.spawn((ShovelLoad, Transform::from_xyz(0.0, -SHOVEL_LENGTH + 0.02, -0.05), Visibility::Hidden))
+            .with_children(|l| toon::spawn_outlined(l, snow, toon, Transform::from_scale(Vec3::new(1.0, 0.8, 0.7)), 0.12));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Hand position from the rotations, as the joints chain them.
+    fn hand(shoulder: Vec3, (s, e): (Quat, Quat), segment: f32) -> Vec3 {
+        shoulder + s * (Vec3::new(0.0, -segment, 0.0) + e * Vec3::new(0.0, -segment, 0.0))
+    }
+
+    #[test]
+    fn reach_puts_the_hand_on_the_target() {
+        let shoulder = Vec3::new(0.25, 0.5, 0.0);
+        for target in [
+            Vec3::new(0.0, 0.3, -0.38),
+            Vec3::new(0.05, 0.1, -0.3),
+            Vec3::new(0.3, 0.0, -0.1),
+            Vec3::new(0.4, 0.2, -0.2),
+        ] {
+            let got = hand(shoulder, reach(shoulder, target, 0.3), 0.3);
+            assert!(got.distance(target) < 1e-3, "{target} -> {got}");
+        }
+        // Out of reach: the arm points straight at it.
+        let far = Vec3::new(0.25, 0.5, -2.0);
+        let got = hand(shoulder, reach(shoulder, far, 0.3), 0.3);
+        assert!(got.distance(Vec3::new(0.25, 0.5, -0.6)) < 1e-2, "{got}");
+    }
+
+    #[test]
+    fn keyframes_pass_through_keys() {
+        let keys = [(0.0, 1.0), (0.5, 3.0), (1.0, 2.0)];
+        assert_eq!(keyframes(&keys, 0.0, f32::lerp), 1.0);
+        assert_eq!(keyframes(&keys, 0.5, f32::lerp), 3.0);
+        assert_eq!(keyframes(&keys, 2.0, f32::lerp), 2.0);
+    }
+}

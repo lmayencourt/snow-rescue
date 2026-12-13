@@ -37,6 +37,10 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 - [x] Top-down follow camera (heading-up, ~60° tilt) while playing; dig panel moved to the bottom
 - [x] Faster movement: walk 3.6 m/s, debris 2.7, slow 0.8, turn 2.8 rad/s (gait retuned)
 - [ ] Playtest the new speeds against the game clock (faster walking shortens the rescue time)
+- [x] Probing and shovelling animations (`src/game/work.rs`): the rescuer stays visible while
+      probing, waits behind the grid and steps in for each strike; shovel strokes chop, lift and
+      throw to the side. Probing camera pulled back and centred on the grid; dots a bit larger
+- [ ] Check the probing camera and dot size on a phone (dots are farther away than before)
 
 ## M3 — Content checks
 - [x] Survival curve values checked against the sources (design.md §13); remove the TODO

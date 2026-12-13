@@ -12,6 +12,7 @@ mod rocks;
 mod title;
 mod toon;
 mod ui;
+mod work;
 mod world;
 
 use bevy::{picking::mesh_picking::MeshPickingSettings, prelude::*};

@@ -64,6 +64,8 @@ pub struct Rescue {
     pub reading: Option<Reading>,
     reading_timer: f32,
     pub marker: Option<Vec2>,
+    /// Centre of the probing grid.
+    pub probe_center: Option<Vec2>,
     /// Probe strikes and whether they hit.
     pub probes: Vec<(Vec2, bool)>,
     pub probe_hit: Option<Vec2>,
@@ -95,6 +97,7 @@ impl Rescue {
             reading: None,
             reading_timer: 0.0,
             marker: None,
+            probe_center: None,
             probes: Vec::new(),
             probe_hit: None,
             probe_busy: 0.0,
@@ -205,7 +208,7 @@ fn load_assets(
 ) {
     let unlit = |c: Color| StandardMaterial { base_color: c, unlit: true, ..default() };
     commands.insert_resource(RescueAssets {
-        dot: meshes.add(Cylinder::new(0.045, 0.02)),
+        dot: meshes.add(Cylinder::new(0.055, 0.02)),
         dot_mat: materials.add(unlit(Color::srgb(0.25, 0.35, 0.65))),
         pole: meshes.add(Cylinder::new(0.012, 1.0)),
         probe_mat: materials.add(Color::srgb(0.75, 0.75, 0.8)),
@@ -388,6 +391,7 @@ fn handle_actions(
                 let tx = rescue.transmitter().position;
                 rescue.record.pinpoint_error = Some(center.distance(Vec2::new(tx.x, tx.z)));
                 rescue.set_phase(Phase::Probing);
+                rescue.probe_center = Some(center);
                 spawn_dots(&mut commands, &assets, center);
             }
             Action::Shovel => {

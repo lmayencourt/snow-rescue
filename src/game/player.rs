@@ -4,7 +4,8 @@
 //! The model is a small jointed figure (pelvis, torso, head, two-part arms and legs) animated
 //! procedurally from the actual speed: a careful walk when moving slowly, blending into a run at
 //! full speed, a crouch while walking slowly with the transceiver low, and small steps when
-//! turning on the spot. The model looks towards local -z.
+//! turning on the spot. Probing and shovelling poses come from `work`. The model looks towards
+//! local -z.
 
 use std::f32::consts::{PI, TAU};
 
@@ -15,6 +16,7 @@ use super::{
     input::Controls,
     rescue::{Rescue, Tool},
     toon::{self, ToonMaterials},
+    work::{self, HeldProbe, HeldShovel, ShovelLoad, Work},
 };
 use crate::sim::{blocks, terrain};
 
@@ -26,6 +28,7 @@ pub struct Player {
     pub slow: bool,
     path_timer: f32,
     gait: Gait,
+    work: Work,
 }
 
 impl Player {
@@ -124,7 +127,7 @@ fn spawn_player(
 
     commands
         .spawn((
-            Player { yaw: 0.0, slow: false, path_timer: 0.0, gait: Gait::default() },
+            Player { yaw: 0.0, slow: false, path_timer: 0.0, gait: Gait::default(), work: Work::default() },
             Transform::from_xyz(start.x, terrain::height(start.x, start.y), start.y),
             Visibility::default(),
             DespawnOnExit(AppState::Playing),
@@ -132,6 +135,7 @@ fn spawn_player(
         .with_children(|root| {
             root.spawn(joint(Joint::Pelvis, 0.0, PELVIS_Y)).with_children(|pelvis| {
                 toon::spawn_outlined(pelvis, hips, &toon, Transform::from_xyz(0.0, -0.02, 0.0), 0.1);
+                work::spawn_tools(pelvis, &mut meshes, &toon);
 
                 for side in [-1.0, 1.0] {
                     pelvis.spawn(joint(Joint::Hip(side), 0.1 * side, -0.04)).with_children(|hip| {
@@ -193,11 +197,9 @@ pub fn move_player(
     time: Res<Time>,
     controls: Res<Controls>,
     mut rescue: ResMut<Rescue>,
-    player: Single<(&mut Player, &mut Transform, &mut Visibility)>,
+    player: Single<(&mut Player, &mut Transform)>,
 ) {
-    let (mut player, mut transform, mut visibility) = player.into_inner();
-    // Hidden while probing, so the camera can look straight down at the probing grid.
-    visibility.set_if_neq(if rescue.tool == Tool::Probe { Visibility::Hidden } else { Visibility::Inherited });
+    let (mut player, mut transform) = player.into_inner();
     let dt = time.delta_secs();
     player.slow = controls.slow;
     player.gait.speed = 0.0;
@@ -243,19 +245,34 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+/// Position of the torso joint in the pelvis, and of the shoulders in the torso.
+const TORSO_AT: Vec3 = Vec3::new(0.0, 0.05, 0.0);
+const SHOULDER_AT: Vec3 = Vec3::new(0.25, 0.47, 0.0);
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn animate_player(
     time: Res<Time>,
     rescue: Res<Rescue>,
-    mut player: Single<&mut Player>,
-    mut joints: Query<(&Joint, &mut Transform)>,
+    player: Single<(&mut Player, &Transform)>,
+    mut joints: Query<(&Joint, &mut Transform), Without<Player>>,
     mut held: Query<&mut Visibility, With<HeldTransceiver>>,
+    mut probe: Query<(&mut Transform, &mut Visibility), (With<HeldProbe>, Without<Joint>, Without<Player>, Without<HeldTransceiver>)>,
+    mut shovel: Query<
+        (&mut Transform, &mut Visibility),
+        (With<HeldShovel>, Without<HeldProbe>, Without<Joint>, Without<Player>, Without<HeldTransceiver>),
+    >,
+    mut load: Query<&mut Visibility, (With<ShovelLoad>, Without<HeldShovel>, Without<HeldProbe>, Without<HeldTransceiver>)>,
 ) {
     let dt = time.delta_secs();
-    let slow = player.slow;
-    let g = &mut player.gait;
+    let (mut player, root) = player.into_inner();
+    let position = Vec2::new(root.translation.x, root.translation.z);
+    let Player { yaw, slow, gait: g, work, .. } = &mut *player;
+    let pose = work.update(&rescue, position, *yaw, dt);
+    let slow = *slow;
 
-    // Turning on the spot also makes the feet step.
-    let stride = g.speed.abs() + g.turn.abs() * 0.35;
+    // Turning on the spot also makes the feet step, and so does stepping around while probing.
+    let stepping = pose.as_ref().map_or(0.0, |p| p.stepping);
+    let stride = g.speed.abs() + g.turn.abs() * 0.35 + stepping;
     let ease = 1.0 - (-10.0 * dt).exp();
     g.moving += ((stride / 0.3).min(1.0) - g.moving) * ease;
     g.run += (((g.speed.abs() - 1.0) / 1.8).clamp(0.0, 1.0) - g.run) * ease;
@@ -274,35 +291,59 @@ fn animate_player(
     let lean = mix(0.04, 0.22, r) * w + 0.3 * c;
     let holding = rescue.tool == Tool::Transceiver;
 
+    let (dip, work_lean, twist) = pose.as_ref().map_or((0.0, 0.0, 0.0), |p| (p.dip, p.lean, p.twist));
+    // Height of the hips above the feet: lowest when the legs are spread, never above standing.
+    let pelvis_height = PELVIS_Y - 0.08 * c - dip + bob * (g.phase.cos().abs() - 1.0);
+    let torso = Quat::from_rotation_y(twist)
+        * Quat::from_rotation_x(-(lean + work_lean))
+        * Quat::from_rotation_y(0.12 * w * g.phase.sin());
+    // Knees and hips bent to bring the hips down by `dip`, feet staying on the snow.
+    let squat = ((2.0 * LEG_SEGMENT - dip) / (2.0 * LEG_SEGMENT)).clamp(-1.0, 1.0).acos();
+    // From heights above the feet to the pelvis frame, then to the torso frame.
+    let to_pelvis = |p: Vec3| p - Vec3::Y * pelvis_height;
+    let arms = pose.as_ref().and_then(|p| p.hands).map(|hands| {
+        hands.map(|hand| torso.inverse() * (to_pelvis(hand) - TORSO_AT))
+    });
+
     for (joint, mut transform) in &mut joints {
         // Phase of the leg on this side: the right leg is half a cycle behind the left one.
         let side_phase = |side: f32| if side < 0.0 { g.phase } else { g.phase + PI };
         // Positive rotations about x swing a hanging limb forward (-z).
         let rotation = match *joint {
             Joint::Pelvis => {
-                // Lowest when the legs are spread, never above the standing height.
-                transform.translation.y = PELVIS_Y - 0.08 * c + bob * (g.phase.cos().abs() - 1.0);
-                Quat::IDENTITY
+                let (offset, turn, ground) = pose.as_ref().map_or((Vec2::ZERO, 0.0, 0.0), |p| (p.offset, p.yaw, p.ground));
+                transform.translation = Vec3::new(offset.x, ground + pelvis_height, offset.y);
+                Quat::from_rotation_y(turn)
             }
-            Joint::Torso => Quat::from_rotation_x(-lean) * Quat::from_rotation_y(0.12 * w * g.phase.sin()),
+            Joint::Torso => torso,
             Joint::Hip(side) => {
-                Quat::from_rotation_x(leg_swing * side_phase(side).sin() + 0.25 * c)
+                Quat::from_rotation_x(leg_swing * side_phase(side).sin() + 0.25 * c + squat)
             }
             // The knee bends while the leg swings forward.
             Joint::Knee(side) => {
-                Quat::from_rotation_x(-(knee_base + knee_lift * side_phase(side).cos().max(0.0)))
+                Quat::from_rotation_x(-(knee_base + knee_lift * side_phase(side).cos().max(0.0) + 2.0 * squat))
             }
             Joint::Shoulder(side) => {
-                let swing = if holding && side > 0.0 {
-                    // Transceiver held up in front of the chest, steadier when crouched.
-                    0.5 + 0.2 * c + 0.1 * arm_swing * g.phase.sin()
+                if let Some(hands) = arms {
+                    let hand = hands[if side < 0.0 { 0 } else { 1 }];
+                    work::reach(SHOULDER_AT * Vec3::new(side, 1.0, 1.0), hand, ARM_SEGMENT).0
                 } else {
-                    -arm_swing * side_phase(side).sin()
-                };
-                Quat::from_rotation_z(ARM_SPREAD * side) * Quat::from_rotation_x(swing)
+                    let swing = if holding && side > 0.0 {
+                        // Transceiver held up in front of the chest, steadier when crouched.
+                        0.5 + 0.2 * c + 0.1 * arm_swing * g.phase.sin()
+                    } else {
+                        -arm_swing * side_phase(side).sin()
+                    };
+                    Quat::from_rotation_z(ARM_SPREAD * side) * Quat::from_rotation_x(swing)
+                }
             }
             Joint::Elbow(side) => {
-                Quat::from_rotation_x(if holding && side > 0.0 { 1.1 } else { elbow_bend })
+                if let Some(hands) = arms {
+                    let hand = hands[if side < 0.0 { 0 } else { 1 }];
+                    work::reach(SHOULDER_AT * Vec3::new(side, 1.0, 1.0), hand, ARM_SEGMENT).1
+                } else {
+                    Quat::from_rotation_x(if holding && side > 0.0 { 1.1 } else { elbow_bend })
+                }
             }
         };
         transform.rotation = rotation;
@@ -310,5 +351,24 @@ fn animate_player(
 
     for mut visibility in &mut held {
         visibility.set_if_neq(if holding { Visibility::Inherited } else { Visibility::Hidden });
+    }
+    let show = |shown: bool| if shown { Visibility::Inherited } else { Visibility::Hidden };
+    let probe_pose = pose.as_ref().and_then(|p| p.probe);
+    for (mut transform, mut visibility) in &mut probe {
+        if let Some(t) = probe_pose {
+            *transform = t.with_translation(to_pelvis(t.translation));
+        }
+        visibility.set_if_neq(show(probe_pose.is_some()));
+    }
+    let shovel_pose = pose.as_ref().and_then(|p| p.shovel);
+    for (mut transform, mut visibility) in &mut shovel {
+        if let Some(t) = shovel_pose {
+            *transform = t.with_translation(to_pelvis(t.translation));
+        }
+        visibility.set_if_neq(show(shovel_pose.is_some()));
+    }
+    let loaded = pose.as_ref().is_some_and(|p| p.load);
+    for mut visibility in &mut load {
+        visibility.set_if_neq(show(loaded));
     }
 }
