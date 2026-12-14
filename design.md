@@ -125,6 +125,7 @@ The game must be playable in a desktop browser **and** in a phone / tablet brows
 | Probe / dig | Mouse click on the snow | Tap on the snow: probes at the nearest spot of the grid not probed yet (within 30 cm), with a closer view on touch screens |
 | Place marker | M | Marker button |
 | Transceiver close-up | Tab | Tap on the transceiver icon |
+| Back to the menu | Esc, then Esc again to confirm | MENU button (top left), then again to confirm |
 
 - UI elements sized for fingers (large buttons, nothing important under the thumbs), landscape orientation only (on phones, ask the player to rotate the device when in portrait).
 

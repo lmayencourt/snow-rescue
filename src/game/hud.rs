@@ -1,5 +1,5 @@
 //! In-game HUD: clock and survival, hints, transceiver screen, tool buttons, digging
-//! mini-game and the touch joystick.
+//! mini-game, the touch joystick and the button back to the menu.
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -19,7 +19,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(OnEnter(AppState::Playing), spawn_hud.after(super::rescue::setup))
         .add_systems(
             Update,
-            (update_status, update_hint, update_transceiver_screen, update_tools, update_dig_panel, update_joystick)
+            (update_status, update_hint, update_transceiver_screen, update_tools, update_dig_panel, update_joystick, update_menu_button)
                 .after(super::rescue::Systems)
                 .run_if(in_state(AppState::Playing)),
         );
@@ -69,6 +69,17 @@ struct DigFeedback;
 struct JoystickBase;
 #[derive(Component)]
 struct JoystickKnob;
+/// The button back to the menu, and the seconds left to press it again to confirm (0 when it
+/// waits for a first press).
+#[derive(Component, Default)]
+struct MenuButton {
+    armed: f32,
+}
+#[derive(Component)]
+struct MenuButtonText;
+
+/// How long the menu button waits for the confirming second press.
+const MENU_CONFIRM_SECONDS: f32 = 3.0;
 
 const SCREEN_GREEN: Color = Color::srgb(0.78, 0.86, 0.70);
 
@@ -94,7 +105,29 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             ..default()
         }))
         .with_children(|p| {
-            p.spawn(text("Time since avalanche", 12.0, MUTED));
+            // Label, and the button back to the menu on the right.
+            p.spawn((
+                Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() },
+                Pickable::IGNORE,
+            ))
+            .with_children(|row| {
+                row.spawn(text("Time since avalanche", 12.0, MUTED));
+                row.spawn((
+                    Node {
+                        padding: UiRect::axes(px(10), px(4)),
+                        border: UiRect::all(px(1)),
+                        border_radius: BorderRadius::all(px(6)),
+                        ..default()
+                    },
+                    BackgroundColor(BUTTON),
+                    BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.25)),
+                    MenuButton::default(),
+                ))
+                .with_child((text("MENU", 12.0, TEXT), MenuButtonText))
+                .observe(|_: On<PointerPress>, button: Single<&mut MenuButton>, next: ResMut<NextState<AppState>>| {
+                    press_menu(button.into_inner(), next);
+                });
+            });
             p.spawn((text("00:00", 30.0, TEXT), ClockText));
             p.spawn((text("Survival chance 93%", 14.0, TEXT), SurvivalText));
             p.spawn((
@@ -295,6 +328,38 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             JoystickKnob,
         ));
     });
+}
+
+/// A first press asks to confirm; a second one within a few seconds goes back to the menu,
+/// so a stray tap does not end the rescue.
+fn press_menu(mut button: Mut<MenuButton>, mut next: ResMut<NextState<AppState>>) {
+    if button.armed > 0.0 {
+        next.set(AppState::Title);
+    } else {
+        button.armed = MENU_CONFIRM_SECONDS;
+    }
+}
+
+/// Esc works like the menu button; the button shows when it waits for the confirming press.
+fn update_menu_button(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    next: ResMut<NextState<AppState>>,
+    button: Single<(&mut MenuButton, &mut BackgroundColor)>,
+    mut label: Single<(&mut Text, &mut TextColor), With<MenuButtonText>>,
+) {
+    let (mut button, mut background) = button.into_inner();
+    button.armed = (button.armed - time.delta_secs()).max(0.0);
+    if keys.just_pressed(KeyCode::Escape) {
+        press_menu(button.reborrow(), next);
+    }
+    let armed = button.armed > 0.0;
+    let (text, color) = if armed { ("QUIT?", INK) } else { ("MENU", TEXT) };
+    if label.0.0 != text {
+        label.0.0 = text.into();
+        label.1.0 = color;
+    }
+    background.0 = if armed { BUTTON_ACTIVE } else { BUTTON };
 }
 
 fn update_status(

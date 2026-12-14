@@ -40,6 +40,7 @@ cargo test --lib
 | Place marker | M | MARK |
 | Dig | Space | DIG |
 | Probe | Click on the grid | Tap on the grid (the nearest spot not probed yet) |
+| Back to the menu | Esc twice, or the MENU button | MENU (top left), twice |
 
 ## Code layout
 

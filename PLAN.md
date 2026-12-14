@@ -87,6 +87,9 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
       little closer in
 - [x] The rescuer's skis and poles planted upright in the snow at the end of their ski track,
       beside the start
+- [x] MENU button (top left, in the clock panel) and Esc go back to the menu during a game; the
+      first press turns it into QUIT? for 3 s and a second one confirms, so a stray tap doesn't
+      end the rescue
 - [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade them if it
       bothers in play
 

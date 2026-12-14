@@ -73,7 +73,7 @@ fn spawn_title(mut commands: Commands, level: Res<Level>) {
                     TEXT,
                 ));
                 p.spawn(text(
-                    "Keyboard: W/A/S/D walk, Shift walk slowly, 1/2/3 tools, M marker, Space dig.\n\
+                    "Keyboard: W/A/S/D walk, Shift walk slowly, 1/2/3 tools, M marker, Space dig, Esc menu.\n\
                      Touch: joystick bottom left, buttons on the right (LOW: transceiver low), tap the probe grid.",
                     14.0,
                     MUTED,
