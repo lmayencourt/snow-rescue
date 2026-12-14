@@ -56,6 +56,7 @@ impl Plugin for GamePlugin {
                 rescue::plugin,
                 hud::plugin,
                 title::plugin,
+                ui::plugin,
                 debrief::plugin,
                 weather::plugin,
                 traces::plugin,

@@ -1,6 +1,6 @@
 //! Shared UI style and helpers.
 
-use bevy::{ecs::observer::IntoEntityObserver, prelude::*};
+use bevy::{ecs::observer::IntoEntityObserver, input::mouse::MouseScrollUnit, prelude::*};
 
 use super::input::{Action, Actions};
 
@@ -83,4 +83,111 @@ pub fn spawn_button<M>(
             children![text(label, 22.0, INK)],
         ))
         .observe(on_press);
+}
+
+pub fn plugin(app: &mut App) {
+    app.add_systems(Update, update_scroll);
+}
+
+/// A column that scrolls, by drag, wheel or its bar, when it does not fit in its height
+/// (on phones). Its thumb, `ScrollThumb`, names it.
+#[derive(Component)]
+struct Scroll;
+#[derive(Component)]
+struct ScrollThumb(Entity);
+
+/// Width of the scroll bar, logical pixels; a wheel or trackpad "line", logical pixels.
+const SCROLLBAR: f32 = 6.0;
+const SCROLL_LINE: f32 = 28.0;
+
+/// Spawns a column holding `content` that scrolls when it does not fit: `area` sizes it in its
+/// parent, `column` lays out the content (gaps). Keep buttons out of it: they act on press,
+/// so a drag to scroll would press them.
+pub fn spawn_scroll(
+    parent: &mut ChildSpawnerCommands,
+    area: Node,
+    column: Node,
+    content: impl FnOnce(&mut ChildSpawnerCommands),
+) {
+    parent
+        .spawn((Node { flex_direction: FlexDirection::Column, min_height: px(0), ..area }, Pickable::IGNORE))
+        .with_children(|area| {
+            let scroll = area
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        min_height: px(0),
+                        padding: UiRect::right(px(SCROLLBAR + 8.0)),
+                        overflow: Overflow::scroll_y(),
+                        ..column
+                    },
+                    ScrollPosition::default(),
+                    Scroll,
+                ))
+                .with_children(content)
+                .id();
+            area.commands()
+                .entity(scroll)
+                .observe(move |drag: On<PointerDrag>, mut scrolls: Query<&mut ScrollPosition>| {
+                    if let Ok(mut s) = scrolls.get_mut(scroll) {
+                        s.y -= drag.delta.y;
+                    }
+                })
+                .observe(move |wheel: On<PointerScroll>, mut scrolls: Query<&mut ScrollPosition>| {
+                    let step = match wheel.unit {
+                        MouseScrollUnit::Line => SCROLL_LINE,
+                        MouseScrollUnit::Pixel => 1.0,
+                    };
+                    if let Ok(mut s) = scrolls.get_mut(scroll) {
+                        s.y -= wheel.y * step;
+                    }
+                });
+            // Along the right edge, shown only when the content does not fit.
+            area.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: px(2),
+                    top: px(0),
+                    width: px(SCROLLBAR),
+                    height: px(0),
+                    border_radius: BorderRadius::all(px(SCROLLBAR / 2.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.45)),
+                Visibility::Hidden,
+                ScrollThumb(scroll),
+            ))
+            .observe(move |drag: On<PointerDrag>, mut scrolls: Query<(&mut ScrollPosition, &ComputedNode), With<Scroll>>| {
+                // Dragging the thumb moves the content by the same fraction of its length.
+                if let Ok((mut s, node)) = scrolls.get_mut(scroll) {
+                    s.y += drag.delta.y * node.content_size.y / node.size.y.max(1.0);
+                }
+            });
+        });
+}
+
+/// Keeps each scroll within its content, and sizes and places its thumb.
+fn update_scroll(
+    mut scrolls: Query<(&mut ScrollPosition, &ComputedNode), With<Scroll>>,
+    mut thumbs: Query<(&ScrollThumb, &mut Node, &mut Visibility)>,
+) {
+    for (thumb, mut node, mut visibility) in &mut thumbs {
+        let Ok((mut position, scroll)) = scrolls.get_mut(thumb.0) else { continue };
+        // Logical pixels.
+        let k = scroll.inverse_scale_factor;
+        let (visible, content) = (scroll.size.y * k, scroll.content_size.y * k);
+        let max = (content - visible).max(0.0);
+        let y = position.y.clamp(0.0, max);
+        if position.y != y {
+            position.y = y;
+        }
+        if max < 1.0 {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        visibility.set_if_neq(Visibility::Inherited);
+        let length = (visible * visible / content).max(24.0);
+        node.height = px(length);
+        node.top = px((visible - length) * y / max);
+    }
 }

@@ -59,7 +59,7 @@ fn spawn_title(mut commands: Commands, level: Res<Level>) {
                 width: percent(100),
                 height: percent(100),
                 align_items: AlignItems::Center,
-                padding: UiRect::left(percent(6)),
+                padding: UiRect { left: percent(6), top: px(8), bottom: px(8), ..default() },
                 ..default()
             },
             Pickable::IGNORE,
@@ -69,37 +69,41 @@ fn spawn_title(mut commands: Commands, level: Res<Level>) {
             root.spawn(panel(Node {
                 width: px(520),
                 max_width: percent(90),
+                max_height: percent(100),
                 flex_direction: FlexDirection::Column,
-                row_gap: px(12),
-                padding: UiRect::all(px(24)),
+                row_gap: px(10),
+                padding: UiRect::all(px(20)),
                 ..default()
             }))
             .with_children(|p| {
-                p.spawn(text("SNOW RESCUE", 44.0, TEXT));
-                p.spawn(text("An avalanche companion rescue game", 18.0, ACCENT));
-                p.spawn(text(
-                    "An avalanche has just buried your friend. Use your transceiver, probe and shovel \
-                     to find and dig them out as fast as you can: survival chances drop quickly after \
-                     15 minutes.",
-                    16.0,
-                    TEXT,
-                ));
-                p.spawn(text(
-                    "Keyboard: W/A/S/D walk, Shift walk slowly, 1/2/3 tools, M marker, Space dig, Esc menu.\n\
-                     Touch: joystick bottom left, buttons on the right (LOW: transceiver low), tap the probe grid.",
-                    14.0,
-                    MUTED,
-                ));
-                p.spawn(text(
-                    "This game is an introduction, not a substitute for avalanche training. Take a \
-                     certified avalanche course and practise with your own equipment.",
-                    13.0,
-                    Color::srgb(1.0, 0.8, 0.6),
-                ));
-                p.spawn(text("Choose a difficulty (1, 2, 3):", 15.0, ACCENT));
+                // On short screens (phones) the introduction scrolls; the choices below it stay in view.
+                spawn_scroll(p, Node { flex_shrink: 1.0, ..default() }, Node { row_gap: px(10), ..default() }, |p| {
+                    p.spawn(text("SNOW RESCUE", 40.0, TEXT));
+                    p.spawn(text("An avalanche companion rescue game", 18.0, ACCENT));
+                    p.spawn(text(
+                        "An avalanche has just buried your friend. Use your transceiver, probe and shovel \
+                         to find and dig them out as fast as you can: survival chances drop quickly after \
+                         15 minutes.",
+                        16.0,
+                        TEXT,
+                    ));
+                    p.spawn(text(
+                        "Keyboard: W/A/S/D walk, Shift walk slowly, 1/2/3 tools, M marker, Space dig, Esc menu.\n\
+                         Touch: joystick bottom left, buttons on the right (LOW: transceiver low), tap the probe grid.",
+                        14.0,
+                        MUTED,
+                    ));
+                    p.spawn(text(
+                        "This game is an introduction, not a substitute for avalanche training. Take a \
+                         certified avalanche course and practise with your own equipment.",
+                        13.0,
+                        Color::srgb(1.0, 0.8, 0.6),
+                    ));
+                });
+                p.spawn((text("Choose a difficulty (1, 2, 3):", 15.0, ACCENT), Node { flex_shrink: 0.0, ..default() }));
                 for (i, difficulty) in Difficulty::ALL.into_iter().enumerate() {
                     p.spawn((
-                        Node { align_items: AlignItems::Center, column_gap: px(14), ..default() },
+                        Node { align_items: AlignItems::Center, column_gap: px(14), flex_shrink: 0.0, ..default() },
                         Pickable::IGNORE,
                     ))
                     .with_children(|row| {
@@ -121,7 +125,7 @@ fn spawn_title(mut commands: Commands, level: Res<Level>) {
                 }
                 // The look of the game, shown at once on the scene behind the menu.
                 p.spawn((
-                    Node { align_items: AlignItems::Center, column_gap: px(8), margin: UiRect::top(px(4)), ..default() },
+                    Node { align_items: AlignItems::Center, column_gap: px(8), margin: UiRect::top(px(4)), flex_shrink: 0.0, ..default() },
                     Pickable::IGNORE,
                 ))
                 .with_children(|row| {
