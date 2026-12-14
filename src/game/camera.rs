@@ -12,7 +12,6 @@
 use bevy::{
     anti_alias::fxaa::Fxaa,
     camera::ScalingMode,
-    picking::mesh_picking::MeshPickingCamera,
     prelude::*,
     render::view::Tonemapping,
     window::PrimaryWindow,
@@ -20,7 +19,6 @@ use bevy::{
 
 use super::{
     AppState, SKY,
-    input::Joystick,
     rescue::{Rescue, Tool},
 };
 use crate::sim::terrain;
@@ -57,7 +55,6 @@ fn spawn_camera(mut commands: Commands) {
         Msaa::default(),
         Fxaa { enabled: false, ..default() },
         super::ink::Ink::default(),
-        MeshPickingCamera,
         // Isometric from the start: the title screen's `OnEnter` runs before this camera exists.
         iso_projection(),
         iso_fog(),
@@ -131,8 +128,8 @@ const VIEW_DIG: f32 = 8.0;
 /// Height of the view next to the probe, before digging: close enough to pick the spot.
 const VIEW_NEAR_PROBE: f32 = 11.0;
 const VIEW_PROBE: f32 = 6.0;
-/// Closer on touch screens, so the probe spots are far enough apart for a finger.
-const VIEW_PROBE_TOUCH: f32 = 4.2;
+/// How far the rescuer may walk from where probing started before the camera follows, metres.
+const PROBE_FOLLOW: f32 = 1.5;
 
 /// The ground direction (x, z) for a direction on the screen (`x` right, `y` up), of the same
 /// length.
@@ -252,7 +249,6 @@ fn overview_points(start: Vec2) -> Vec<Vec3> {
 fn follow_player(
     time: Res<Time>,
     rescue: Res<Rescue>,
-    joystick: Res<Joystick>,
     mut intro: ResMut<Intro>,
     player: Single<(&Transform, &super::player::Player), Without<MainCamera>>,
     camera: Single<(&mut Transform, &mut Projection), With<MainCamera>>,
@@ -263,10 +259,13 @@ fn follow_player(
     let follow = {
         let mut target = player.translation;
         let view = match (rescue.tool, rescue.probe_center) {
-            // Centred on the probing grid.
+            // Over the place where probing started, following the rescuer only once they walk
+            // farther than `PROBE_FOLLOW` from it.
             (Tool::Probe, Some(c)) => {
+                let off = Vec2::new(target.x - c.x, target.z - c.y);
+                let c = c + off - off.clamp_length_max(PROBE_FOLLOW);
                 target = Vec3::new(c.x, terrain::height(c.x, c.y), c.y);
-                if joystick.touch_device { VIEW_PROBE_TOUCH } else { VIEW_PROBE }
+                VIEW_PROBE
             }
             _ if rescue.dig.is_some() => VIEW_DIG,
             // After a probe hit, closing in on the probe to choose where to dig: zoom in gradually

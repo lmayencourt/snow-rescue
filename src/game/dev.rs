@@ -2,11 +2,8 @@
 //! scenario automatically and saves a screenshot of each step, then exits.
 
 use bevy::{
-    camera::NormalizedRenderTarget,
-    picking::pointer::{Location, PointerAction, PointerId, PointerInput},
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
-    window::{PrimaryWindow, WindowRef},
 };
 
 use super::{
@@ -50,9 +47,6 @@ fn tour(
     rescue: Option<ResMut<Rescue>>,
     mut player: Query<(&mut Player, &mut Transform)>,
     mut exit: MessageWriter<AppExit>,
-    mut pointer: MessageWriter<PointerInput>,
-    camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    window: Query<Entity, With<PrimaryWindow>>,
 ) {
     tour.timer -= time.delta_secs();
     if tour.timer > 0.0 {
@@ -100,35 +94,20 @@ fn tour(
             actions.0.push(Action::Mark);
         }
         10 => actions.0.push(Action::Probe),
-        11 | 12 => {
-            // A click a little off a probe spot, as a finger would: the pad over the grid takes
-            // it and probes the nearest spot (victim + (0.25, 0.75)). The pointer moves there
-            // first, then presses.
-            let off = victim + Vec2::new(0.32, 0.81);
-            let ground = Vec3::new(off.x, terrain::height(off.x, off.y), off.y);
-            if let (Ok((camera, view)), Ok(window)) = (camera.single(), window.single())
-                && let Ok(position) = camera.world_to_viewport(view, ground)
-                && let Some(window) = WindowRef::Primary.normalize(Some(window))
-            {
-                let location = Location { target: NormalizedRenderTarget::Window(window), position };
-                let actions = if tour.step == 11 {
-                    vec![PointerAction::Move { delta: Vec2::ZERO }]
-                } else {
-                    vec![PointerAction::Press(PointerButton::Primary), PointerAction::Release(PointerButton::Primary)]
-                };
-                for action in actions {
-                    pointer.write(PointerInput::new(PointerId::Mouse, location.clone(), action));
-                }
+        // Probing as a player does: standing so the probe goes in at a spot, then the probe key.
+        // First a miss a little off the victim, then a hit.
+        11 | 13 => {
+            let spot = if tour.step == 11 { victim + Vec2::new(0.25, 0.75) } else { victim };
+            if let Some(p) = &mut p {
+                place(p, spot + Vec2::Y * 0.38, spot);
             }
         }
-        13 => {
-            if rescue.as_ref().is_some_and(|r| r.probes.is_empty()) {
-                warn!("tour: the click on the probing grid did not probe");
+        12 | 14 => {
+            actions.0.push(Action::Probe);
+            if tour.step == 14 && rescue.as_ref().is_some_and(|r| r.probes.len() != 1) {
+                warn!("tour: the first probe strike did not happen");
             }
-            actions.0.push(Action::ProbeAt(victim));
         }
-        // Waits for the camera to settle back, then shows the grid with both probes.
-        14 => {}
         15 => shot(&mut commands, "06_probing", &dir),
         16 => {
             actions.0.push(Action::Shovel);

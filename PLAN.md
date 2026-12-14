@@ -152,5 +152,14 @@ Not yet done: tuning from more playtests (time scale, rhythm difficulty, the thr
       points down the slope to the debris until the player reaches it
 - [ ] Playtest the tutorial: card lengths on a phone, wording, the marker check (1.2 m)
 
+## M7 — Probing by hand
+- [x] With the probe in hand the rescuer walks slowly (0.8 m/s) and the probe key (2, or PROBE
+      HERE) strikes just in front of them; they stand still during the strike. A small ring shows
+      where the probe goes in. The camera stays over where probing started, following only past
+      1.5 m. The spots of the spiral are shown as dots in the tutorial only (the one under the
+      ring turns white); clicking or tapping the snow no longer probes
+- [ ] Playtest: probe walking speed, whether the aim ring is too much help, the debrief tip on
+      probe spacing (could measure the actual spacing of the strikes now)
+
 ## Later (not MVP)
 Audio, AI companions, multiple victims, difficulty variables, tutorials, random mode, art pass.

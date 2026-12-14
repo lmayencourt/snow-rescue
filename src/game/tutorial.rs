@@ -152,8 +152,10 @@ impl Tutorial {
             ),
             Step::Probe => (
                 "Probe in a spiral",
-                "Probe at right angles to the slope, starting at the marker and spiralling outwards, \
-                 25 cm apart. Click or tap the dots."
+                "Walk slowly with the probe: the small ring shows where it goes in. Press 2 (or PROBE \
+                 HERE) to probe there, at right angles to the slope. Start at the marker and spiral \
+                 outwards, 25 cm apart: the orange dots show the spots, the one under the ring turns \
+                 white. In a real rescue there are no dots."
                     .to_string(),
             ),
             Step::TakeShovel => (
@@ -189,7 +191,7 @@ impl Tutorial {
             Step::Search => Some(Target::Tool(Tool::Transceiver)),
             Step::GoLow => Some(Target::Low),
             Step::Mark => Some(Target::Mark),
-            Step::TakeProbe => Some(Target::Tool(Tool::Probe)),
+            Step::TakeProbe | Step::Probe => Some(Target::Tool(Tool::Probe)),
             Step::TakeShovel => Some(Target::Tool(Tool::Shovel)),
             Step::Place if dig_spot(rescue).is_some_and(|spot| spot.distance(at) < DIG_SPOT_REACH) => Some(Target::Dig),
             Step::Dig => Some(Target::Dig),

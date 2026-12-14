@@ -54,7 +54,7 @@ Simulated as a **generic** three-antenna digital transceiver (not based on a spe
 - Readings include realistic noise and a small update delay.
 
 ### 3.3 Probing
-- From the pinpoint marker, the player places probe strikes on a grid around it (spiral pattern, ~25 cm spacing).
+- From the pinpoint marker, the player walks slowly with the probe and strikes where they stand, placing the strikes themselves (spiral pattern, ~25 cm spacing). A small ring shows where the probe goes in; only the tutorial shows the spots as dots.
 - Each strike takes time; probing at an angle or with too much spacing can miss the victim.
 - A hit gives clear feedback (sound, haptic-style camera shake, depth reading). The probe is left in place as a marker.
 - Hitting the ground instead of a person gives a different feedback (teaches distinguishing hard surfaces).
@@ -122,7 +122,7 @@ The game must be playable in a desktop browser **and** in a phone / tablet brows
 | Move | WASD / arrow keys | Virtual joystick / d-pad (bottom left) |
 | Move slowly (fine search) | Hold Shift | LOW toggle button, or joystick pushed only slightly |
 | Switch tool | 1 / 2 / 3 | Tool buttons (bottom right) |
-| Probe / dig | Mouse click on the snow | Tap on the snow: probes at the nearest spot of the grid not probed yet (within 30 cm), with a closer view on touch screens |
+| Probe | 2 with the probe in hand: strikes just in front of the rescuer (walk slowly to place each strike) | PROBE HERE button |
 | Place marker | M | Marker button |
 | Transceiver close-up | Tab | Tap on the transceiver icon |
 | Back to the menu | Esc, then Esc again to confirm | MENU button (top left), then again to confirm |

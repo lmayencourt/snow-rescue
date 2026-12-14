@@ -96,7 +96,7 @@ fn menu(p: &mut ChildSpawnerCommands, last: Difficulty) {
     ));
     p.spawn(text(
         "Keyboard: W/A/S/D walk, Shift walk slowly, 1/2/3 tools, M marker, Space dig, Esc menu.\n\
-         Touch: joystick bottom left, buttons on the right (LOW: transceiver low), tap the probe grid.",
+         Touch: joystick bottom left, buttons on the right (LOW: transceiver low), PROBE HERE to probe.",
         14.0,
         MUTED,
     ));

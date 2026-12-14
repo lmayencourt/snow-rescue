@@ -2,10 +2,9 @@
 //!
 //! The figure (see `player`) is posed from what the rescue is doing:
 //!
-//! * Probing: the rescuer waits beside the probing grid (to its right on the screen, where
-//!   they hide none of it). On each strike
-//!   they step to the spot, lift the probe and push it down into the snow, then pull it out (or
-//!   leave it in on a hit) and step back.
+//! * Probing: the rescuer walks with the probe held upright in front of them. On each strike
+//!   they lift it and push it down into the snow just in front of their feet (`probe_aim`), then
+//!   pull it out (or leave it in on a hit).
 //! * Shovelling: each stroke chops the blade forward into the snow, lifts the load and throws it
 //!   to the side, then comes back to the ready position.
 //!
@@ -15,11 +14,9 @@
 use bevy::prelude::*;
 
 use super::{
-    camera::screen_to_ground,
     rescue::{Rescue, Tool},
     look::{self, LookMaterials},
 };
-use crate::sim::terrain;
 
 /// Probe held in the hands. Its origin is the top of the probe.
 #[derive(Component)]
@@ -41,13 +38,16 @@ const SHOVEL_LENGTH: f32 = 0.8;
 const LEFT_HAND: f32 = 0.28;
 /// Horizontal distance from the feet to the probe in the hands.
 const PROBE_REACH: f32 = 0.38;
-/// Where the rescuer waits while probing: this far right of the grid centre, on the screen.
-const PROBE_WAIT: f32 = 2.0;
-/// Walking speed between probe strikes, m/s.
-const PROBE_STEP_SPEED: f32 = 3.5;
 /// Duration of a probe strike (lift, push, pull out), then of the pause after it.
 const STRIKE_TIME: f32 = 0.7;
 const STRIKE_PAUSE: f32 = 0.35;
+/// How long a probe strike keeps the rescuer in place, seconds.
+pub const STRIKE_SECONDS: f32 = STRIKE_TIME + STRIKE_PAUSE;
+
+/// Where the probe goes into the snow for a rescuer at `position` facing `facing` (x, z).
+pub fn probe_aim(position: Vec2, facing: Vec2) -> Vec2 {
+    position + facing * PROBE_REACH
+}
 /// Duration of a shovel stroke. Strokes can come every 0.4 s; a new one restarts it.
 const STROKE_TIME: f32 = 0.5;
 /// Seconds into a stroke when the snow leaves the blade (the `THROW` key pose).
@@ -58,11 +58,8 @@ pub const THROW_AT: f32 = STROKE_TIME * 0.7;
 pub struct Work {
     /// Probe strikes already animated.
     probes_seen: usize,
-    /// Current strike: where, whether it hit, and seconds since the probe started going down
-    /// (`None` while walking there).
-    strike: Option<(Vec2, bool, Option<f32>)>,
-    /// Where the figure stands and which way it faces (world x, z and yaw), while probing.
-    stand: Option<(Vec2, f32)>,
+    /// Current strike: whether it hit, and seconds since it started.
+    strike: Option<(bool, f32)>,
     /// Smoothed shovel pose, so a new stroke does not jump.
     shovel: Option<ShovelPose>,
 }
@@ -152,10 +149,9 @@ impl Work {
         match rescue.tool {
             Tool::Probe => {
                 self.shovel = None;
-                Some(self.probing(rescue, position, yaw, dt))
+                Some(self.probing(rescue, dt))
             }
             Tool::Shovel => {
-                self.stand = None;
                 self.strike = None;
                 self.probes_seen = rescue.probes.len();
                 Some(self.shovelling(rescue, position, yaw, dt))
@@ -167,53 +163,23 @@ impl Work {
         }
     }
 
-    fn probing(&mut self, rescue: &Rescue, position: Vec2, yaw: f32, dt: f32) -> Pose {
-        let center = rescue.probe_center.unwrap_or(position);
-        // A new strike: go there (a later click replaces an earlier one not yet done).
+    fn probing(&mut self, rescue: &Rescue, dt: f32) -> Pose {
+        // A new strike, where the rescuer stands (`rescue` keeps them there meanwhile).
         if rescue.probes.len() > self.probes_seen {
             self.probes_seen = rescue.probes.len();
-            if let Some(&(at, hit)) = rescue.probes.last() {
-                self.strike = Some((at, hit, None));
+            if let Some(&(_, hit)) = rescue.probes.last() {
+                self.strike = Some((hit, 0.0));
             }
         }
-
-        // Where to stand: at the probe spot, coming from the waiting place, or back there facing
-        // the grid.
-        let wait = center + screen_to_ground(Vec2::X) * PROBE_WAIT;
-        let to_center = center - wait;
-        let (goal, goal_yaw) = match self.strike {
-            Some((at, _, _)) => {
-                let dir = (at - wait).normalize_or(to_center);
-                (at - dir * PROBE_REACH, dir.x.atan2(dir.y))
-            }
-            None => (wait, to_center.x.atan2(to_center.y)),
-        };
-        let (stand, face) = self.stand.get_or_insert((position, yaw));
-        let to_goal = goal - *stand;
-        let step = (PROBE_STEP_SPEED * dt).min(to_goal.length());
-        *stand += to_goal.normalize_or_zero() * step;
-        let turn = (goal_yaw - *face + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-        *face += turn * (1.0 - (-12.0 * dt).exp());
-        let (stand, face) = (*stand, *face);
-        let stepping = if dt > 0.0 { step / dt } else { 0.0 };
-        let arrived = to_goal.length() < 0.02;
-
-        // The strike itself, once there.
         let mut top = 1.25;
         let mut holding = rescue.probe_hit.is_none();
-        if let Some((_, hit, clock)) = &mut self.strike {
-            if clock.is_none() && arrived {
-                *clock = Some(0.0);
-            }
-            holding = true;
-            if let Some(t) = clock {
-                *t += dt;
-                top = keyframes(&[(0.0, 1.25), (0.2, 1.42), (0.42, 0.85), (STRIKE_TIME, 1.25)], *t, f32::lerp);
-                // On a hit the probe stays in the snow (`rescue` shows it there).
-                holding = !(*hit && *t > 0.42);
-            }
+        if let Some((hit, t)) = &mut self.strike {
+            *t += dt;
+            top = keyframes(&[(0.0, 1.25), (0.2, 1.42), (0.42, 0.85), (STRIKE_TIME, 1.25)], *t, f32::lerp);
+            // On a hit the probe stays in the snow (`rescue` shows it there).
+            holding = !(*hit && *t > 0.42);
         }
-        if self.strike.is_some_and(|(_, _, clock)| clock.is_some_and(|t| t > STRIKE_TIME + STRIKE_PAUSE)) {
+        if self.strike.is_some_and(|(_, t)| t > STRIKE_SECONDS) {
             self.strike = None;
         }
         // Bend down with the probe: knees, then back.
@@ -221,13 +187,12 @@ impl Work {
         let probe = Vec3::new(0.0, top, -PROBE_REACH);
         let hands = [probe + Vec3::new(-0.03, -0.22, 0.0), probe + Vec3::new(0.03, -0.02, 0.0)];
 
-        let local = Vec2::from_angle(yaw).rotate(stand - position);
         Pose {
-            // The player's frame: x right, z back; `from_angle(yaw)` turns world (x, z) into it.
-            offset: Vec2::new(-local.x, -local.y),
-            yaw: face - yaw,
-            ground: terrain::height(stand.x, stand.y) - terrain::height(position.x, position.y),
-            stepping,
+            // Where the player is: they walk with the probe themselves.
+            offset: Vec2::ZERO,
+            yaw: 0.0,
+            ground: 0.0,
+            stepping: 0.0,
             dip: 0.18 * down,
             lean: 0.25 + 0.35 * down,
             twist: 0.0,

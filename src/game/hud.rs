@@ -424,8 +424,9 @@ fn hint(rescue: &Rescue) -> String {
     }
     match rescue.tool {
         Tool::Probe if rescue.probe_hit.is_some() => "Probe hit! Leave it in place and take the SHOVEL (3).".into(),
-        Tool::Probe => "Probe at right angles to the slope, in a spiral from the centre outwards, 25 cm apart: \
-                        click or tap the dots. Back to the transceiver: 1."
+        Tool::Probe => "Walk slowly around the marker and probe (2, or PROBE HERE) where the ring is: at right \
+                        angles to the slope, in a spiral from the centre outwards, 25 cm apart. Back to the \
+                        transceiver: 1."
             .into(),
         Tool::Shovel => format!(
             "Burial depth {depth:.1} m: start digging about {:.1} m downhill of the probe (1.5 x depth). \
@@ -593,13 +594,23 @@ fn update_tools(
     rescue: Res<Rescue>,
     controls: Res<Controls>,
     low: Single<(&mut Node, &mut BackgroundColor), (With<LowButton>, Without<ToolButton>, Without<MarkButton>, Without<DigButton>)>,
-    mut tools: Query<(&ToolButton, &mut BackgroundColor, &mut Node)>,
+    mut tools: Query<(&ToolButton, &mut BackgroundColor, &mut Node, &Children)>,
     mut mark: Single<&mut Node, (With<MarkButton>, Without<ToolButton>)>,
     dig_button: Single<(&mut Node, &Children), (With<DigButton>, Without<ToolButton>, Without<MarkButton>)>,
     mut texts: Query<&mut Text>,
 ) {
-    for (tool, mut color, mut node) in &mut tools {
+    for (tool, mut color, mut node, children) in &mut tools {
         color.0 = if tool.0 == rescue.tool { BUTTON_ACTIVE } else { BUTTON };
+        // With the probe in hand, its button strikes.
+        if tool.0 == Tool::Probe
+            && let Some(&label) = children.first()
+            && let Ok(mut text) = texts.get_mut(label)
+        {
+            let want = if rescue.tool == Tool::Probe { "PROBE HERE" } else { "PROBE" };
+            if text.0 != want {
+                text.0 = want.into();
+            }
+        }
         // Shovel only once the victim has been located with the probe.
         if tool.0 == Tool::Shovel {
             node.display = if rescue.probe_hit.is_some() { Display::Flex } else { Display::None };

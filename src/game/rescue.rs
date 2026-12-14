@@ -6,7 +6,7 @@ use super::{
     AppState,
     input::{Action, Actions, Controls},
     player::Player,
-    rocks,
+    rocks, work,
     look::{self, LookMaterials},
 };
 use crate::sim::{
@@ -122,7 +122,8 @@ impl Rescue {
         self.finishing.is_none()
             && match self.tool {
                 Tool::Transceiver => true,
-                Tool::Probe => false,
+                // Still during a strike.
+                Tool::Probe => self.probe_busy <= 0.0,
                 Tool::Shovel => self.dig.is_none(),
             }
     }
@@ -159,8 +160,11 @@ pub struct Level(pub Difficulty);
 pub struct RescueAssets {
     dot: Handle<Mesh>,
     dot_mat: Handle<StandardMaterial>,
-    /// The dot a click would probe, under the pointer.
-    dot_hover_mat: Handle<StandardMaterial>,
+    /// The dot under the probe, ready to strike (tutorial).
+    dot_aimed_mat: Handle<StandardMaterial>,
+    /// A small ring on the snow where the probe would go in.
+    aim: Handle<Mesh>,
+    aim_mat: Handle<StandardMaterial>,
     pole: Handle<Mesh>,
     probe_mat: Handle<StandardMaterial>,
     probe_hit_mat: Handle<StandardMaterial>,
@@ -168,7 +172,6 @@ pub struct RescueAssets {
     arrow_shaft: Handle<Mesh>,
     hole_mat: Handle<StandardMaterial>,
     /// Invisible, for the probing pad.
-    pad_mat: Handle<StandardMaterial>,
     /// Shapes of the snow chunks thrown off the shovel.
     chunks: Vec<Handle<Mesh>>,
     snow_mat: Handle<StandardMaterial>,
@@ -178,9 +181,9 @@ pub struct RescueAssets {
 #[derive(Component)]
 pub struct ProbeDot(pub Vec2);
 
-/// An invisible surface over the probing grid that takes the taps and clicks (see `on_pad_pressed`).
+/// The ring on the snow where the probe would go in.
 #[derive(Component)]
-struct ProbePad;
+struct ProbeAim;
 
 #[derive(Component)]
 struct MarkerFlag;
@@ -199,9 +202,8 @@ struct PileChunk {
 pub fn plugin(app: &mut App) {
     app.init_resource::<Seed>()
         .init_resource::<Level>()
-        .init_resource::<ProbeHover>()
         .add_systems(Startup, load_assets)
-        .add_systems(Update, show_hovered_dot.after(Systems).run_if(in_state(AppState::Playing)))
+        .add_systems(Update, show_probe_aim.after(Systems).run_if(in_state(AppState::Playing)))
         .add_systems(OnEnter(AppState::Playing), (setup, spawn_blocks.after(setup)))
         .add_systems(
             Update,
@@ -224,7 +226,9 @@ fn load_assets(
         dot: meshes.add(Cylinder::new(0.055, 0.02)),
         // Blended (drawn without depth), so the ink styles don't outline them.
         dot_mat: materials.add(StandardMaterial { alpha_mode: AlphaMode::Blend, ..unlit(Color::srgb(1.0, 0.68, 0.1)) }),
-        dot_hover_mat: materials.add(StandardMaterial { alpha_mode: AlphaMode::Blend, ..unlit(Color::srgb(1.0, 1.0, 0.92)) }),
+        dot_aimed_mat: materials.add(StandardMaterial { alpha_mode: AlphaMode::Blend, ..unlit(Color::srgb(1.0, 1.0, 0.92)) }),
+        aim: meshes.add(Annulus::new(0.05, 0.07)),
+        aim_mat: materials.add(StandardMaterial { alpha_mode: AlphaMode::Blend, ..unlit(Color::srgba(1.0, 1.0, 1.0, 0.8)) }),
         pole: meshes.add(Cylinder::new(0.012, 1.0)),
         probe_mat: materials.add(Color::srgb(0.75, 0.75, 0.8)),
         probe_hit_mat: materials.add(unlit(Color::srgb(1.0, 0.45, 0.1))),
@@ -238,12 +242,6 @@ fn load_assets(
         // Baked objects (see `look`): colours and light are in the meshes.
         // The hole: deep blue shade on the snow, coloured by its vertices, soft at the rim.
         hole_mat: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, alpha_mode: AlphaMode::Blend, ..default() }),
-        pad_mat: materials.add(StandardMaterial {
-            base_color: Color::NONE,
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        }),
         chunks: {
             let mut rng = Rng::new(9);
             (0..6)
@@ -381,19 +379,23 @@ fn handle_actions(
     mut commands: Commands,
     mut actions: ResMut<Actions>,
     mut rescue: ResMut<Rescue>,
-    player: Single<&Transform, With<Player>>,
+    player: Single<(&Transform, &Player)>,
     assets: Res<RescueAssets>,
-    mut meshes: ResMut<Assets<Mesh>>,
     dots: Query<(Entity, &ProbeDot)>,
-    pad: Query<Entity, With<ProbePad>>,
     mut controls: ResMut<Controls>,
     mut flag: Query<&mut Transform, (With<MarkerFlag>, Without<Player>)>,
 ) {
-    let pos = Vec2::new(player.translation.x, player.translation.z);
+    let (transform, rescuer) = *player;
+    let pos = Vec2::new(transform.translation.x, transform.translation.z);
     for action in std::mem::take(&mut actions.0) {
         if rescue.is_over() {
             break;
         }
+        // With the probe in hand, the probe key strikes in front of the rescuer.
+        let action = match action {
+            Action::Probe if rescue.tool == Tool::Probe => Action::ProbeAt(work::probe_aim(pos, rescuer.facing())),
+            other => other,
+        };
         // Once digging has started, the shovel stays in hand.
         if rescue.dig.is_some() && !matches!(action, Action::Dig | Action::Shovel) {
             rescue.say("Keep digging!");
@@ -407,14 +409,11 @@ fn handle_actions(
                     rescue.say("Transceiver in SEARCH mode.");
                 }
                 rescue.tool = Tool::Transceiver;
-                despawn_dots(&mut commands, &dots, &pad);
+                despawn_dots(&mut commands, &dots);
             }
             Action::Probe => {
                 if !rescue.searching {
                     rescue.say("First switch your transceiver to SEARCH (1).");
-                    continue;
-                }
-                if rescue.tool == Tool::Probe {
                     continue;
                 }
                 rescue.tool = Tool::Probe;
@@ -425,7 +424,10 @@ fn handle_actions(
                 rescue.set_phase(Phase::Probing);
                 rescue.probe_center = Some(center);
                 controls.hold_low = false;
-                spawn_dots(&mut commands, &mut meshes, &assets, center);
+                // The probing spots as a guide, in the tutorial only.
+                if rescue.scenario.difficulty == Difficulty::Tutorial {
+                    spawn_dots(&mut commands, &assets, center);
+                }
             }
             Action::Shovel => {
                 if rescue.probe_hit.is_none() {
@@ -435,7 +437,7 @@ fn handle_actions(
                 if rescue.tool != Tool::Shovel {
                     rescue.tool = Tool::Shovel;
                     controls.hold_low = false;
-                    despawn_dots(&mut commands, &dots, &pad);
+                    despawn_dots(&mut commands, &dots);
                 }
             }
             Action::Mark => {
@@ -467,10 +469,10 @@ fn handle_actions(
                 if rescue.tool != Tool::Probe || rescue.probe_busy > 0.0 {
                     continue;
                 }
-                rescue.probe_busy = 0.6;
+                rescue.probe_busy = work::STRIKE_SECONDS;
                 rescue.record.probe_count += 1;
                 for (entity, dot) in &dots {
-                    if dot.0.distance(at) < 0.01 {
+                    if dot.0.distance(at) < DOT_REACH {
                         commands.entity(entity).despawn();
                     }
                 }
@@ -551,11 +553,11 @@ fn handle_actions(
     }
 }
 
-/// How far from a tap or click the probe spot may be, metres: a little more than the grid
-/// spacing, so any tap on the grid finds a spot.
-const PROBE_TAP_REACH: f32 = 0.3;
+/// How close to a guiding dot the probe goes in for that spot to count, metres: half the
+/// spacing.
+const DOT_REACH: f32 = 0.125;
 
-fn spawn_dots(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &RescueAssets, center: Vec2) {
+fn spawn_dots(commands: &mut Commands, assets: &RescueAssets, center: Vec2) {
     for p in probe::grid(center, 1.5) {
         commands.spawn((
             ProbeDot(p),
@@ -565,89 +567,56 @@ fn spawn_dots(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &Rescu
             DespawnOnExit(AppState::Playing),
         ));
     }
-    // The dots are too small to hit with a finger: taps land on a pad over the whole grid,
-    // which probes at the nearest spot not probed yet.
-    commands
-        .spawn((
-            ProbePad,
-            Mesh3d(meshes.add(pad_mesh(center, 1.5 + PROBE_TAP_REACH))),
-            MeshMaterial3d(assets.pad_mat.clone()),
-            Pickable::default(),
-            DespawnOnExit(AppState::Playing),
-        ))
-        .observe(on_pad_pressed)
-        .observe(|moved: On<PointerMove>, mut hover: ResMut<ProbeHover>| {
-            hover.0 = moved.hit.position.map(|p| Vec2::new(p.x, p.z));
-        })
-        .observe(|_: On<PointerOut>, mut hover: ResMut<ProbeHover>| hover.0 = None);
 }
 
-/// Where the pointer is over the probing grid, if it is.
-#[derive(Resource, Default)]
-struct ProbeHover(Option<Vec2>);
-
-/// On desktop, the dot a click would probe grows and turns white under the pointer.
-fn show_hovered_dot(
+/// With the probe in hand, a small ring on the snow shows where it would go in; in the
+/// tutorial, the guiding dot there turns white.
+#[allow(clippy::type_complexity)]
+fn show_probe_aim(
+    mut commands: Commands,
+    rescue: Res<Rescue>,
     assets: Res<RescueAssets>,
-    hover: Res<ProbeHover>,
-    mut dots: Query<(&ProbeDot, &mut Transform, &mut MeshMaterial3d<StandardMaterial>)>,
+    player: Single<(&Transform, &Player)>,
+    mut aim: Query<(Entity, &mut Transform), (With<ProbeAim>, Without<Player>, Without<ProbeDot>)>,
+    mut dots: Query<(&ProbeDot, &mut Transform, &mut MeshMaterial3d<StandardMaterial>), Without<Player>>,
 ) {
-    let hovered = hover.0.and_then(|at| nearest_dot(at, dots.iter().map(|(d, ..)| d.0)));
+    let (transform, rescuer) = *player;
+    let pos = Vec2::new(transform.translation.x, transform.translation.z);
+    let at = (rescue.tool == Tool::Probe && rescue.probe_busy <= 0.0 && !rescue.is_over())
+        .then(|| work::probe_aim(pos, rescuer.facing()));
+    match (at, aim.single_mut()) {
+        (Some(at), Ok((_, mut t))) => t.translation = surface(at) + Vec3::Y * 0.05,
+        (Some(at), Err(_)) => {
+            commands.spawn((
+                ProbeAim,
+                Mesh3d(assets.aim.clone()),
+                MeshMaterial3d(assets.aim_mat.clone()),
+                // The ring mesh faces +Z: lay it flat.
+                Transform::from_translation(surface(at) + Vec3::Y * 0.05).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+                DespawnOnExit(AppState::Playing),
+            ));
+        }
+        (None, Ok((entity, _))) => commands.entity(entity).despawn(),
+        (None, Err(_)) => {}
+    }
+    let aimed = at.and_then(|at| {
+        dots.iter().map(|(d, ..)| d.0).filter(|d| d.distance(at) < DOT_REACH).min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
+    });
     for (dot, mut transform, mut material) in &mut dots {
-        let is_hovered = hovered == Some(dot.0);
-        let size = if is_hovered { 1.9 } else { 1.0 };
+        let is_aimed = aimed == Some(dot.0);
+        let size = if is_aimed { 1.6 } else { 1.0 };
         if transform.scale.x != size {
             transform.scale = Vec3::new(size, 1.0, size);
         }
-        let wanted = if is_hovered { &assets.dot_hover_mat } else { &assets.dot_mat };
+        let wanted = if is_aimed { &assets.dot_aimed_mat } else { &assets.dot_mat };
         if material.0 != *wanted {
             material.0 = wanted.clone();
         }
     }
 }
 
-/// A square over the snow around `center`, `half` metres each way, following the surface.
-fn pad_mesh(center: Vec2, half: f32) -> Mesh {
-    let step = 0.25;
-    let n = (2.0 * half / step).ceil() as u32 + 1;
-    let mut positions = Vec::new();
-    for j in 0..n {
-        for i in 0..n {
-            let p = center - Vec2::splat(half) + Vec2::new(i as f32, j as f32) * step;
-            positions.push([p.x, terrain::height(p.x, p.y) + 0.04, p.y]);
-        }
-    }
-    let mut indices = Vec::new();
-    for j in 0..n - 1 {
-        for i in 0..n - 1 {
-            let a = j * n + i;
-            let (b, c) = (a + 1, a + n);
-            // Counter-clockwise when seen from above.
-            indices.extend_from_slice(&[a, c, b, b, c, c + 1]);
-        }
-    }
-    // Kept in the main world too: picking casts rays against it there.
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_indices(Indices::U32(indices))
-}
-
-/// The probe spot for a tap at `at`: the nearest dot still there, if close enough.
-fn nearest_dot(at: Vec2, dots: impl IntoIterator<Item = Vec2>) -> Option<Vec2> {
-    dots.into_iter()
-        .filter(|d| d.distance(at) <= PROBE_TAP_REACH)
-        .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
-}
-
-fn on_pad_pressed(press: On<PointerPress>, dots: Query<&ProbeDot>, mut actions: ResMut<Actions>) {
-    let Some(hit) = press.hit.position.filter(|_| press.button == PointerButton::Primary) else { return };
-    if let Some(at) = nearest_dot(Vec2::new(hit.x, hit.z), dots.iter().map(|d| d.0)) {
-        actions.0.push(Action::ProbeAt(at));
-    }
-}
-
-fn despawn_dots(commands: &mut Commands, dots: &Query<(Entity, &ProbeDot)>, pad: &Query<Entity, With<ProbePad>>) {
-    for entity in dots.iter().map(|(e, _)| e).chain(pad) {
+fn despawn_dots(commands: &mut Commands, dots: &Query<(Entity, &ProbeDot)>) {
+    for (entity, _) in dots {
         commands.entity(entity).despawn();
     }
 }
@@ -899,34 +868,16 @@ mod tests {
     use bevy::mesh::VertexAttributeValues;
 
     #[test]
-    fn a_tap_probes_the_nearest_free_spot() {
-        let center = Vec2::new(3.0, 40.0);
-        let mut dots = probe::grid(center, 1.5);
-        // A tap between spots takes the nearest one.
-        let tap = center + Vec2::new(0.3, 0.06);
-        assert_eq!(nearest_dot(tap, dots.iter().copied()), Some(center + Vec2::new(0.25, 0.0)));
-        // That spot probed, the same tap takes a neighbour instead of nothing.
-        dots.retain(|d| d.distance(center + Vec2::new(0.25, 0.0)) > 0.01);
-        let next = nearest_dot(tap, dots.iter().copied()).unwrap();
-        assert!(next.distance(tap) <= PROBE_TAP_REACH);
-        // Off the grid: nothing.
-        assert_eq!(nearest_dot(center + Vec2::new(2.5, 0.0), dots.iter().copied()), None);
-    }
-
-    #[test]
-    fn probing_pad_covers_the_grid_on_the_snow() {
-        let center = Vec2::new(-4.0, 55.0);
-        let mesh = pad_mesh(center, 1.5 + PROBE_TAP_REACH);
-        let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
-        let (min, max) = pos.iter().fold((Vec2::MAX, Vec2::MIN), |(lo, hi), p| {
-            (lo.min(Vec2::new(p[0], p[2])), hi.max(Vec2::new(p[0], p[2])))
-        });
-        for dot in probe::grid(center, 1.5) {
-            assert!(dot.cmpge(min + PROBE_TAP_REACH - 0.01).all() && dot.cmple(max - PROBE_TAP_REACH + 0.01).all());
-        }
-        for p in pos {
-            assert!((p[1] - terrain::height(p[0], p[2]) - 0.04).abs() < 1e-4);
-        }
+    fn the_probe_strikes_in_front_and_holds_the_rescuer_meanwhile() {
+        // Just in front of the feet, the way the rescuer faces.
+        let at = work::probe_aim(Vec2::new(2.0, 30.0), Vec2::Y);
+        assert!(at.x == 2.0 && (0.3..0.5).contains(&(at.y - 30.0)));
+        // Free to walk with the probe, but not during a strike.
+        let mut rescue = Rescue::new(3, Difficulty::Normal);
+        rescue.tool = Tool::Probe;
+        assert!(rescue.can_move());
+        rescue.probe_busy = work::STRIKE_SECONDS;
+        assert!(!rescue.can_move());
     }
 
     #[test]

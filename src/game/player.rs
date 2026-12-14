@@ -77,6 +77,8 @@ struct HeldTransceiver;
 const WALK_SPEED: f32 = 3.6;
 const DEBRIS_SPEED: f32 = 2.7;
 const SLOW_SPEED: f32 = 0.8;
+/// With the probe in hand: small steps, to place each strike about 25 cm from the last.
+const PROBE_SPEED: f32 = 0.8;
 /// Climbing: the speed is divided by 1 + this times the grade (rise over run), so about half
 /// speed straight up the 25° slope.
 const UPHILL_COST: f32 = 2.0;
@@ -203,7 +205,9 @@ pub fn move_player(
         player.yaw += turn;
         let mut pos = Vec2::new(transform.translation.x, transform.translation.z);
         let before = pos;
-        let speed = if controls.slow {
+        let speed = if rescue.tool == Tool::Probe {
+            PROBE_SPEED
+        } else if controls.slow {
             SLOW_SPEED
         } else if terrain::in_debris(pos.x, pos.y) {
             DEBRIS_SPEED * rescue.scenario.difficulty.debris_speed()

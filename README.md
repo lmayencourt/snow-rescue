@@ -39,7 +39,7 @@ cargo test --lib
 | Transceiver / probe / shovel | 1 / 2 / 3 | Buttons on the right |
 | Place marker | M | MARK |
 | Dig | Space | DIG |
-| Probe | Click on the grid | Tap on the grid (the nearest spot not probed yet) |
+| Probe (probe in hand: walk, then strike in front of you) | 2 | PROBE HERE |
 | Back to the menu | Esc twice, or the MENU button | MENU (top left), twice |
 
 The title screen also offers a choice of style: Colour (default), Ink (ink lines and hatching

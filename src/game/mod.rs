@@ -21,7 +21,7 @@ mod weather;
 mod work;
 mod world;
 
-use bevy::{picking::mesh_picking::MeshPickingSettings, prelude::*};
+use bevy::prelude::*;
 
 /// Top-level screens.
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -38,10 +38,7 @@ pub struct GamePlugin;
 
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(MeshPickingPlugin)
-            // Only the probe dots are pickable meshes; the terrain is never ray cast.
-            .insert_resource(MeshPickingSettings { require_markers: true, ..default() })
-            .insert_resource(ClearColor(SKY))
+        app.insert_resource(ClearColor(SKY))
             .insert_resource(GlobalAmbientLight {
                 color: Color::srgb(0.75, 0.80, 1.0),
                 brightness: 900.0,
