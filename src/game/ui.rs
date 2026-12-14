@@ -85,6 +85,66 @@ pub fn spawn_button<M>(
         .observe(on_press);
 }
 
+/// A button for a scrolling list, acting on a tap: pressed and released without dragging, so
+/// a swipe that starts on it scrolls the list instead. `on_tap` observes [`Tapped`].
+pub fn spawn_tap_button<M>(
+    parent: &mut ChildSpawnerCommands,
+    label: &str,
+    on_tap: impl IntoEntityObserver<M>,
+) {
+    let mut button = parent.spawn((
+        Node {
+            min_width: px(130),
+            flex_shrink: 0.0,
+            padding: UiRect::axes(px(22), px(12)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border_radius: BorderRadius::all(px(10)),
+            ..default()
+        },
+        BackgroundColor(BUTTON_ACTIVE),
+        children![text(label, 22.0, INK)],
+    ));
+    tappable(&mut button);
+    button.observe(on_tap);
+}
+
+/// A tap on an entity made `tappable`.
+#[derive(EntityEvent)]
+pub struct Tapped {
+    pub entity: Entity,
+}
+
+/// How far the pointer moved since it pressed this entity, logical pixels.
+#[derive(Component, Default)]
+struct Tap(f32);
+
+/// Farther than this between press and release is a drag (scrolling), not a tap, logical pixels.
+const TAP_SLOP: f32 = 12.0;
+
+/// Makes the entity trigger [`Tapped`] when pressed and released without dragging. The drag
+/// still goes on to the parents: a scroll around it scrolls.
+pub fn tappable(entity: &mut EntityCommands) {
+    let id = entity.id();
+    entity
+        .insert(Tap::default())
+        .observe(move |_: On<PointerPress>, mut taps: Query<&mut Tap>| {
+            if let Ok(mut tap) = taps.get_mut(id) {
+                tap.0 = 0.0;
+            }
+        })
+        .observe(move |drag: On<PointerDrag>, mut taps: Query<&mut Tap>| {
+            if let Ok(mut tap) = taps.get_mut(id) {
+                tap.0 += drag.delta.length();
+            }
+        })
+        .observe(move |_: On<PointerClick>, taps: Query<&Tap>, mut commands: Commands| {
+            if taps.get(id).is_ok_and(|tap| tap.0 < TAP_SLOP) {
+                commands.trigger(Tapped { entity: id });
+            }
+        });
+}
+
 pub fn plugin(app: &mut App) {
     app.add_systems(Update, update_scroll);
 }
@@ -101,8 +161,8 @@ const SCROLLBAR: f32 = 6.0;
 const SCROLL_LINE: f32 = 28.0;
 
 /// Spawns a column holding `content` that scrolls when it does not fit: `area` sizes it in its
-/// parent, `column` lays out the content (gaps). Keep buttons out of it: they act on press,
-/// so a drag to scroll would press them.
+/// parent, `column` lays out the content (gaps). Buttons in it should act on a tap
+/// (`spawn_tap_button`, `tappable`), not on press, or a drag to scroll would press them.
 pub fn spawn_scroll(
     parent: &mut ChildSpawnerCommands,
     area: Node,
