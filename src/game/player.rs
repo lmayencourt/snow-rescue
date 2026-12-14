@@ -77,6 +77,13 @@ struct HeldTransceiver;
 const WALK_SPEED: f32 = 3.6;
 const DEBRIS_SPEED: f32 = 2.7;
 const SLOW_SPEED: f32 = 0.8;
+/// Climbing: the speed is divided by 1 + this times the grade (rise over run), so about half
+/// speed straight up the 25° slope.
+const UPHILL_COST: f32 = 2.0;
+/// Descending: the speed gains this times the grade, up to `DOWNHILL_MAX` times the flat speed
+/// (about 1.2 times straight down the slope).
+const DOWNHILL_GAIN: f32 = 0.4;
+const DOWNHILL_MAX: f32 = 1.2;
 /// How fast the rescuer turns to face where they walk, rad/s.
 const TURN_SPEED: f32 = 12.0;
 /// Radius of the rescuer's footprint, for collisions with snow blocks.
@@ -203,6 +210,11 @@ pub fn move_player(
         } else {
             WALK_SPEED
         };
+        // Slower uphill, a little faster downhill: the grade where they head, over a metre to
+        // ride over the lumps of the debris.
+        let dir = heading.normalize_or_zero() * 0.5;
+        let grade = terrain::height(pos.x + dir.x, pos.y + dir.y) - terrain::height(pos.x - dir.x, pos.y - dir.y);
+        let speed = speed * slope_factor(grade);
         pos += heading * speed * dt;
         pos.x = pos.x.clamp(terrain::TERRAIN_MIN_X + 5.0, terrain::TERRAIN_MAX_X - 5.0);
         pos.y = pos.y.clamp(terrain::TERRAIN_MIN_Z + 5.0, terrain::TERRAIN_MAX_Z - 5.0);
@@ -224,6 +236,12 @@ pub fn move_player(
         player.path_timer = 0.5;
         rescue.path.push(Vec2::new(transform.translation.x, transform.translation.z));
     }
+}
+
+/// How much faster (above 1) or slower than on the flat the rescuer walks on this grade (rise
+/// over run, positive uphill).
+fn slope_factor(grade: f32) -> f32 {
+    if grade > 0.0 { 1.0 / (1.0 + UPHILL_COST * grade) } else { (1.0 - DOWNHILL_GAIN * grade).min(DOWNHILL_MAX) }
 }
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
@@ -357,5 +375,26 @@ fn animate_player(
     let loaded = pose.as_ref().is_some_and(|p| p.load);
     for mut visibility in &mut load {
         visibility.set_if_neq(show(loaded));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uphill_is_slower_and_downhill_faster() {
+        let slope = terrain::SLOPE_TAN;
+        assert_eq!(slope_factor(0.0), 1.0);
+        // Straight up the slope about half speed, straight down a little faster.
+        assert!((0.45..0.6).contains(&slope_factor(slope)));
+        assert!((1.1..=DOWNHILL_MAX).contains(&slope_factor(-slope)));
+        // Steeper is always harder uphill and never slower downhill.
+        let mut last = slope_factor(-2.0);
+        for i in -40..=40 {
+            let f = slope_factor(-2.0 + (i + 40) as f32 * 0.05);
+            assert!(f <= last + 1e-6, "{i}");
+            last = f;
+        }
     }
 }

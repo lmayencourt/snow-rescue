@@ -107,6 +107,8 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
       would probe grows and turns white under the pointer
 - [x] The camera zooms in (28 m to 12 m view) during the fine search with the transceiver held
       low (Shift, the LOW button or a light push of the joystick), for placing the rescuer precisely
+- [x] Walking speed follows the slope: about half speed straight up the 25° slope, up to 1.2
+      times faster down it
 - [ ] Tune the ink styles in play (line weight, hatching density, washes); the hatching is in
       screen space (it does not move with the world)
 - [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade them if it
