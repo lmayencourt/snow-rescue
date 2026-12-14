@@ -14,6 +14,7 @@ mod rescue;
 mod rocks;
 mod title;
 mod traces;
+mod tutorial;
 mod ui;
 mod victim;
 mod weather;
@@ -61,6 +62,7 @@ impl Plugin for GamePlugin {
                 weather::plugin,
                 traces::plugin,
                 ink::plugin,
+                tutorial::plugin,
             ));
         #[cfg(not(target_arch = "wasm32"))]
         app.add_plugins(dev::plugin);

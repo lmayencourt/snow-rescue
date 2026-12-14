@@ -11,7 +11,7 @@ use super::{
     title::start_game,
     ui::*,
 };
-use crate::sim::{analysis::Phase, survival, terrain};
+use crate::sim::{analysis::Phase, scenario::Difficulty, survival, terrain};
 
 const FLUX: Color = Color::srgb(0.45, 0.65, 1.0);
 const PATH: Color = Color::srgb(1.0, 0.5, 0.1);
@@ -132,9 +132,14 @@ fn spawn_panel(mut commands: Commands, rescue: Res<Rescue>) {
             "Victim uncovered!",
             GOOD,
             format!(
-                "Found after {} (game time). Estimated survival chance: {:.0}%.",
+                "Found after {} (game time). Estimated survival chance: {:.0}%.{}",
                 format_minutes(rescue.game_minutes),
-                s * 100.0
+                s * 100.0,
+                if rescue.scenario.difficulty == Difficulty::Tutorial {
+                    " Tutorial complete: now try a rescue on your own, from EASY in the menu."
+                } else {
+                    ""
+                }
             ),
         )
     } else {

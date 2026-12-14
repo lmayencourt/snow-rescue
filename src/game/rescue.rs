@@ -131,7 +131,7 @@ impl Rescue {
         self.finishing.is_some()
     }
 
-    fn say(&mut self, text: impl Into<String>) {
+    pub(super) fn say(&mut self, text: impl Into<String>) {
         self.message = Some((text.into(), 4.0));
     }
 
@@ -261,7 +261,9 @@ fn load_assets(
 }
 
 pub fn setup(mut commands: Commands, seed: Res<Seed>, level: Res<Level>) {
-    commands.insert_resource(Rescue::new(seed.0, level.0));
+    // The tutorial is the same every time, snow blocks included.
+    let seed = if level.0 == Difficulty::Tutorial { 1 } else { seed.0 };
+    commands.insert_resource(Rescue::new(seed, level.0));
 }
 
 /// The scenario's snow blocks, like real avalanche debris: hard slab broken into rounded,
@@ -363,7 +365,8 @@ fn tick_clock(time: Res<Time>, mut rescue: ResMut<Rescue>) {
         }
     }
     rescue.probe_busy = (rescue.probe_busy - time.delta_secs()).max(0.0);
-    if rescue.game_minutes >= sim::MAX_GAME_MINUTES {
+    // The tutorial has no time limit.
+    if rescue.game_minutes >= sim::MAX_GAME_MINUTES && rescue.scenario.difficulty != Difficulty::Tutorial {
         rescue.say("Time is up.");
         rescue.finishing = Some(2.5);
     }

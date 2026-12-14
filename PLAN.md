@@ -143,5 +143,14 @@ Not yet done: tuning from more playtests (time scale, rhythm difficulty, the thr
 - [ ] Playtest the three levels and tune the numbers
 - [ ] Hard with 2 victims (needs the rescue state to hold several victims and marks)
 
+## M6 — Tutorial (design.md §5, Progression)
+- [x] Guided rescue: TUTORIAL on the title (or T). A fixed easy burial out of range at the
+      start and off to the side; no time limit. A card per step (switch to SEARCH, signal search,
+      follow the arrow, slow down, transceiver low, bracket and mark, probe, spiral, shovel, where
+      to dig, dig) says what to do and why, and moves on when it is done; the button to press
+      pulses, and an orange ring shows where to start digging. An orange arrow on the snow
+      points down the slope to the debris until the player reaches it
+- [ ] Playtest the tutorial: card lengths on a phone, wording, the marker check (1.2 m)
+
 ## Later (not MVP)
 Audio, AI companions, multiple victims, difficulty variables, tutorials, random mode, art pass.

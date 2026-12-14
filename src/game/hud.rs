@@ -10,7 +10,9 @@ use bevy::{
 use super::{
     AppState,
     input::{Action, Controls, Joystick, JOYSTICK_RADIUS},
+    player::Player,
     rescue::{Rescue, Tool, format_minutes},
+    tutorial::{Target, Tutorial},
     ui::*,
 };
 use crate::sim::{analysis::Phase, dig};
@@ -19,8 +21,18 @@ pub fn plugin(app: &mut App) {
     app.add_systems(OnEnter(AppState::Playing), spawn_hud.after(super::rescue::setup))
         .add_systems(
             Update,
-            (update_status, update_hint, update_transceiver_screen, update_tools, update_dig_panel, update_joystick, update_menu_button)
+            (
+                update_status,
+                update_hint,
+                update_transceiver_screen,
+                update_tools,
+                point_out_button,
+                update_dig_panel,
+                update_joystick,
+                update_menu_button,
+            )
                 .after(super::rescue::Systems)
+                .after(super::tutorial::Advance)
                 .run_if(in_state(AppState::Playing)),
         );
 }
@@ -35,6 +47,9 @@ struct SurvivalFill;
 struct PhaseText;
 #[derive(Component)]
 struct HintText;
+/// Title line of the hint panel, shown for the tutorial's cards.
+#[derive(Component)]
+struct HintTitle;
 #[derive(Component)]
 struct MessageBox;
 #[derive(Component)]
@@ -159,8 +174,11 @@ fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             Pickable::IGNORE,
         ))
         .with_children(|c| {
-            c.spawn(panel(Node { max_width: px(620), ..default() }))
-                .with_child((text("", 16.0, TEXT), HintText));
+            c.spawn(panel(Node { max_width: px(620), flex_direction: FlexDirection::Column, row_gap: px(4), ..default() }))
+                .with_children(|p| {
+                    p.spawn((text("", 15.0, ACCENT), Node { display: Display::None, ..default() }, HintTitle));
+                    p.spawn((text("", 16.0, TEXT), HintText));
+                });
             // `panel` already has a background: override it after spawning (a bundle may not
             // contain the same component twice).
             c.spawn((panel(Node { max_width: px(620), ..default() }), MessageBox))
@@ -430,10 +448,60 @@ fn hint(rescue: &Rescue) -> String {
     }
 }
 
-fn update_hint(rescue: Res<Rescue>, mut hint_text: Single<&mut Text, With<HintText>>) {
-    let h = hint(&rescue);
+/// The hint for the phase, or the tutorial's card.
+fn update_hint(
+    rescue: Res<Rescue>,
+    tutorial: Option<Res<Tutorial>>,
+    mut hint_text: Single<&mut Text, (With<HintText>, Without<HintTitle>)>,
+    title: Single<(&mut Text, &mut Node), With<HintTitle>>,
+) {
+    let card = tutorial.and_then(|t| t.card(&rescue));
+    let (mut title_text, mut title_node) = title.into_inner();
+    let (t, h) = match card {
+        Some((t, h)) => (Some(t), h),
+        None => (None, hint(&rescue)),
+    };
+    title_node.display = if t.is_some() { Display::Flex } else { Display::None };
+    if let Some(t) = t
+        && title_text.0 != t
+    {
+        title_text.0 = t;
+    }
     if hint_text.0 != h {
         hint_text.0 = h;
+    }
+}
+
+/// An action button's border, and which button it is.
+type ActionButton = (&'static mut BorderColor, &'static mut Node, Option<&'static ToolButton>, Has<LowButton>, Has<MarkButton>, Has<DigButton>);
+
+/// In the tutorial, the button to press next pulses.
+#[allow(clippy::type_complexity)]
+fn point_out_button(
+    time: Res<Time>,
+    rescue: Res<Rescue>,
+    tutorial: Option<Res<Tutorial>>,
+    player: Single<&Transform, With<Player>>,
+    mut buttons: Query<ActionButton, Or<(With<ToolButton>, With<LowButton>, With<MarkButton>, With<DigButton>)>>,
+) {
+    let at = Vec2::new(player.translation.x, player.translation.z);
+    let target = tutorial.and_then(|t| t.target(&rescue, at));
+    let glow = 0.5 + 0.5 * (time.elapsed_secs() * 6.0).sin();
+    for (mut border, mut node, tool, low, mark, dig) in &mut buttons {
+        let this = match (tool, low, mark, dig) {
+            (Some(t), ..) => Some(Target::Tool(t.0)),
+            (_, true, _, _) => Some(Target::Low),
+            (_, _, true, _) => Some(Target::Mark),
+            (_, _, _, true) => Some(Target::Dig),
+            _ => None,
+        };
+        let pointed = this.is_some() && this == target;
+        let color = if pointed { Color::srgb(1.0, 0.85, 0.2).with_alpha(0.35 + 0.65 * glow) } else { Color::srgba(1.0, 1.0, 1.0, 0.25) };
+        border.set_if_neq(BorderColor::all(color));
+        let width = px(if pointed { 4 } else { 2 });
+        if node.border.left != width {
+            node.border = UiRect::all(width);
+        }
     }
 }
 

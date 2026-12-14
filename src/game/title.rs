@@ -32,7 +32,7 @@ pub fn start_game(time: &Time, seed: &mut Seed, next: &mut NextState<AppState>) 
     next.set(AppState::Playing);
 }
 
-/// 1/2/3 start at that difficulty, Enter or Space at the last one chosen.
+/// T starts the tutorial, 1/2/3 a scenario at that difficulty, Enter or Space the last one chosen.
 fn start_with_keyboard(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
@@ -40,9 +40,9 @@ fn start_with_keyboard(
     mut level: ResMut<Level>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    let keyed = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3]
+    let keyed = [KeyCode::KeyT, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3]
         .into_iter()
-        .zip(Difficulty::ALL)
+        .zip([Difficulty::Tutorial].into_iter().chain(Difficulty::ALL))
         .find(|(key, _)| keys.just_pressed(*key));
     if let Some((_, difficulty)) = keyed {
         level.0 = difficulty;
@@ -100,27 +100,31 @@ fn spawn_title(mut commands: Commands, level: Res<Level>) {
                         Color::srgb(1.0, 0.8, 0.6),
                     ));
                 });
-                p.spawn((text("Choose a difficulty (1, 2, 3):", 15.0, ACCENT), Node { flex_shrink: 0.0, ..default() }));
-                for (i, difficulty) in Difficulty::ALL.into_iter().enumerate() {
+                p.spawn((text("New? Start with the tutorial (T). Or choose a difficulty (1, 2, 3):", 15.0, ACCENT), Node { flex_shrink: 0.0, ..default() }));
+                let keys = ["T", "1", "2", "3"];
+                for (key, difficulty) in keys.into_iter().zip([Difficulty::Tutorial].into_iter().chain(Difficulty::ALL)) {
                     p.spawn((
                         Node { align_items: AlignItems::Center, column_gap: px(14), flex_shrink: 0.0, ..default() },
                         Pickable::IGNORE,
                     ))
                     .with_children(|row| {
-                        spawn_button(
-                            row,
-                            difficulty.label(),
-                            move |_: On<PointerPress>,
-                                  time: Res<Time>,
-                                  mut seed: ResMut<Seed>,
-                                  mut level: ResMut<Level>,
-                                  mut next: ResMut<NextState<AppState>>| {
-                                level.0 = difficulty;
-                                start_game(&time, &mut seed, &mut next);
-                            },
-                        );
+                        // All as wide as the widest (TUTORIAL): the column stretches its button.
+                        row.spawn((Node { width: px(170), flex_direction: FlexDirection::Column, flex_shrink: 0.0, ..default() }, Pickable::IGNORE)).with_children(|cell| {
+                            spawn_button(
+                                cell,
+                                difficulty.label(),
+                                move |_: On<PointerPress>,
+                                      time: Res<Time>,
+                                      mut seed: ResMut<Seed>,
+                                      mut level: ResMut<Level>,
+                                      mut next: ResMut<NextState<AppState>>| {
+                                    level.0 = difficulty;
+                                    start_game(&time, &mut seed, &mut next);
+                                },
+                            );
+                        });
                         let current = if difficulty == level.0 { "  (Enter)" } else { "" };
-                        row.spawn(text(format!("{}. {}{current}", i + 1, difficulty.description()), 13.0, MUTED));
+                        row.spawn(text(format!("{key}. {}{current}", difficulty.description()), 13.0, MUTED));
                     });
                 }
                 // The look of the game, shown at once on the scene behind the menu.
