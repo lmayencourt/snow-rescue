@@ -84,7 +84,7 @@ const BODY_RADIUS: f32 = 0.35;
 
 /// Height of the hip joints above the feet when standing.
 pub(super) const PELVIS_Y: f32 = 0.89;
-const LEG_SEGMENT: f32 = 0.4;
+pub(super) const LEG_SEGMENT: f32 = 0.4;
 /// Upper arm and forearm: the hanging hands reach mid-thigh, as on a real person.
 pub(super) const ARM_SEGMENT: f32 = 0.34;
 /// Arms hang slightly away from the body.

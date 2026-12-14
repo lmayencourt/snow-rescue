@@ -90,6 +90,10 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
 - [x] MENU button (top left, in the clock panel) and Esc go back to the menu during a game; the
       first press turns it into QUIT? for 3 s and a second one confirms, so a stray tap doesn't
       end the rescue
+- [x] The victim found in the hole is a figure like the rescuer instead of a capsule: red
+      jacket, teal beanie, lying on their back on the slope, one arm up beside the head and one
+      knee drawn up (`src/game/victim.rs`); the figure's parts can be built unlit, posed, and lit
+      once in their final place
 - [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade them if it
       bothers in play
 

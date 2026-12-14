@@ -170,7 +170,6 @@ pub struct RescueAssets {
     /// Shapes of the snow chunks thrown off the shovel.
     chunks: Vec<Handle<Mesh>>,
     snow_mat: Handle<StandardMaterial>,
-    victim: Handle<Mesh>,
     victim_mat: Handle<StandardMaterial>,
 }
 
@@ -251,11 +250,6 @@ fn load_assets(
                 .collect()
         },
         snow_mat: look.surface.clone(),
-        victim: meshes.add(look::mesh(
-            Capsule3d::new(0.25, 1.2),
-            Color::srgb(0.85, 0.15, 0.2),
-            Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
-        )),
         victim_mat: look.surface.clone(),
     });
 }
@@ -830,14 +824,18 @@ fn update_dig(
             format_minutes(minutes),
             survival * 100.0
         ));
-        // Show the victim in the hole.
+        // Show the victim in the hole: lying on their back along the body's line (`along` runs
+        // from the head to the feet), on the slope.
         let body = rescue.scenario.body;
+        let head = -body.along;
+        let ground = |d: Vec2| surface(body.center + d);
+        let slope = (ground(head * 0.8) - ground(-head * 0.8)).cross(ground(head.perp() * 0.4) - ground(-head.perp() * 0.4));
+        let normal = if slope.y < 0.0 { -slope } else { slope }.normalize_or(Vec3::Y);
+        let rotation = Quat::from_rotation_arc(Vec3::Y, normal) * Quat::from_rotation_y(head.x.atan2(head.y));
         commands.spawn((
-            Mesh3d(assets.victim.clone()),
+            Mesh3d(meshes.add(super::victim::mesh(rotation))),
             MeshMaterial3d(assets.victim_mat.clone()),
-            Transform::from_translation(surface(body.center) + Vec3::Y * 0.1).with_rotation(
-                Quat::from_rotation_y(body.along.x.atan2(body.along.y)) * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
-            ),
+            Transform::from_translation(surface(body.center)),
             DespawnOnExit(AppState::Playing),
         ));
     }

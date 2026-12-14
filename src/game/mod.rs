@@ -14,6 +14,7 @@ mod rocks;
 mod title;
 mod traces;
 mod ui;
+mod victim;
 mod weather;
 mod work;
 mod world;
