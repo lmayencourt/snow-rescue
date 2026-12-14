@@ -1,9 +1,16 @@
 //! Development helper (native builds only): with `SNOW_RESCUE_TOUR=<dir>`, plays through a
 //! scenario automatically and saves a screenshot of each step, then exits.
+//!
+//! `SNOW_RESCUE_SIZE=800x360` sets the window's size in logical pixels (a phone held sideways),
+//! and `SNOW_RESCUE_TOUR_TITLE=1` only drags the title menu with the mouse to check that it
+//! scrolls, with a screenshot before and after.
 
 use bevy::{
+    camera::NormalizedRenderTarget,
+    picking::pointer::{Location, PointerAction, PointerId, PointerInput},
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
+    window::{PrimaryWindow, WindowRef},
 };
 
 use super::{
@@ -24,9 +31,79 @@ struct Tour {
 pub fn plugin(app: &mut App) {
     if let Ok(dir) = std::env::var("SNOW_RESCUE_TOUR") {
         std::fs::create_dir_all(&dir).ok();
-        app.insert_resource(Tour { dir, step: 0, timer: 3.0 })
-            .add_systems(Update, tour);
+        if std::env::var("SNOW_RESCUE_TOUR_TITLE").is_ok() {
+            app.insert_resource(Tour { dir, step: 0, timer: 3.0 }).add_systems(Update, title_tour);
+        } else {
+            app.insert_resource(Tour { dir, step: 0, timer: 3.0 }).add_systems(Update, tour);
+        }
     }
+    if let Some((w, h)) = std::env::var("SNOW_RESCUE_SIZE").ok().and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+    }) {
+        app.add_systems(Startup, move |mut window: Single<&mut Window, With<PrimaryWindow>>| {
+            window.resolution.set_scale_factor_override(Some(1.0));
+            window.resolution.set(w, h);
+        });
+    }
+}
+
+/// Drags the title menu up with the mouse, from its lower part, with screenshots.
+fn title_tour(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut tour: ResMut<Tour>,
+    mut pointer: MessageWriter<PointerInput>,
+    window: Single<(Entity, &Window), With<PrimaryWindow>>,
+    mut exit: MessageWriter<AppExit>,
+    nodes: Query<(&ComputedNode, Option<&ChildOf>)>,
+) {
+    tour.timer -= time.delta_secs();
+    if tour.timer > 0.0 {
+        return;
+    }
+    tour.timer = 1.0;
+    // The title screen must fit the window, however small: it scrolls instead.
+    if tour.step == 0 {
+        for (node, parent) in &nodes {
+            if parent.is_none() && node.size.y * node.inverse_scale_factor > window.1.height() + 1.0 {
+                warn!("title tour: a root node is taller than the window: {:?}", node.size * node.inverse_scale_factor);
+            }
+        }
+    }
+    let (entity, window) = *window;
+    let Some(target) = WindowRef::Primary.normalize(Some(entity)) else { return };
+    let at = |position: Vec2| Location { target: NormalizedRenderTarget::Window(target), position };
+    let start = Vec2::new(window.width() * 0.2, window.height() * 0.7);
+    let end = start - Vec2::new(0.0, window.height() * 0.5);
+    let dir = tour.dir.clone();
+    let shot = |commands: &mut Commands, name: &str| {
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("{dir}/{name}.png")));
+    };
+    match tour.step {
+        0 => shot(&mut commands, "title_before"),
+        1 => {
+            pointer.write(PointerInput::new(PointerId::Mouse, at(start), PointerAction::Move { delta: Vec2::ZERO }));
+        }
+        2 => {
+            pointer.write(PointerInput::new(PointerId::Mouse, at(start), PointerAction::Press(PointerButton::Primary)));
+        }
+        3 => {
+            for i in 1..=10 {
+                let p = start.lerp(end, i as f32 / 10.0);
+                pointer.write(PointerInput::new(PointerId::Mouse, at(p), PointerAction::Move { delta: (end - start) / 10.0 }));
+            }
+        }
+        4 => {
+            pointer.write(PointerInput::new(PointerId::Mouse, at(end), PointerAction::Release(PointerButton::Primary)));
+        }
+        5 => shot(&mut commands, "title_after"),
+        7 => {
+            exit.write(AppExit::Success);
+        }
+        _ => {}
+    }
+    tour.step += 1;
 }
 
 fn place(player: &mut (Mut<Player>, Mut<Transform>), at: Vec2, look_at: Vec2) {

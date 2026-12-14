@@ -58,6 +58,8 @@ fn spawn_title(mut commands: Commands, level: Res<Level>) {
             Node {
                 width: percent(100),
                 height: percent(100),
+                // Not taller than the screen, however tall the menu: it scrolls instead.
+                min_height: px(0),
                 align_items: AlignItems::Center,
                 padding: UiRect { left: percent(6), top: px(8), bottom: px(8), ..default() },
                 ..default()
