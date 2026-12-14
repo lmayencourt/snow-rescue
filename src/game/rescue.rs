@@ -159,6 +159,8 @@ pub struct Level(pub Difficulty);
 pub struct RescueAssets {
     dot: Handle<Mesh>,
     dot_mat: Handle<StandardMaterial>,
+    /// The dot a click would probe, under the pointer.
+    dot_hover_mat: Handle<StandardMaterial>,
     pole: Handle<Mesh>,
     probe_mat: Handle<StandardMaterial>,
     probe_hit_mat: Handle<StandardMaterial>,
@@ -197,7 +199,9 @@ struct PileChunk {
 pub fn plugin(app: &mut App) {
     app.init_resource::<Seed>()
         .init_resource::<Level>()
+        .init_resource::<ProbeHover>()
         .add_systems(Startup, load_assets)
+        .add_systems(Update, show_hovered_dot.after(Systems).run_if(in_state(AppState::Playing)))
         .add_systems(OnEnter(AppState::Playing), (setup, spawn_blocks.after(setup)))
         .add_systems(
             Update,
@@ -218,7 +222,9 @@ fn load_assets(
     let unlit = |c: Color| StandardMaterial { base_color: c, unlit: true, ..default() };
     commands.insert_resource(RescueAssets {
         dot: meshes.add(Cylinder::new(0.055, 0.02)),
-        dot_mat: materials.add(unlit(Color::srgb(0.25, 0.35, 0.65))),
+        // Blended (drawn without depth), so the ink styles don't outline them.
+        dot_mat: materials.add(StandardMaterial { alpha_mode: AlphaMode::Blend, ..unlit(Color::srgb(1.0, 0.68, 0.1)) }),
+        dot_hover_mat: materials.add(StandardMaterial { alpha_mode: AlphaMode::Blend, ..unlit(Color::srgb(1.0, 1.0, 0.92)) }),
         pole: meshes.add(Cylinder::new(0.012, 1.0)),
         probe_mat: materials.add(Color::srgb(0.75, 0.75, 0.8)),
         probe_hit_mat: materials.add(unlit(Color::srgb(1.0, 0.45, 0.1))),
@@ -566,7 +572,35 @@ fn spawn_dots(commands: &mut Commands, meshes: &mut Assets<Mesh>, assets: &Rescu
             Pickable::default(),
             DespawnOnExit(AppState::Playing),
         ))
-        .observe(on_pad_pressed);
+        .observe(on_pad_pressed)
+        .observe(|moved: On<PointerMove>, mut hover: ResMut<ProbeHover>| {
+            hover.0 = moved.hit.position.map(|p| Vec2::new(p.x, p.z));
+        })
+        .observe(|_: On<PointerOut>, mut hover: ResMut<ProbeHover>| hover.0 = None);
+}
+
+/// Where the pointer is over the probing grid, if it is.
+#[derive(Resource, Default)]
+struct ProbeHover(Option<Vec2>);
+
+/// On desktop, the dot a click would probe grows and turns white under the pointer.
+fn show_hovered_dot(
+    assets: Res<RescueAssets>,
+    hover: Res<ProbeHover>,
+    mut dots: Query<(&ProbeDot, &mut Transform, &mut MeshMaterial3d<StandardMaterial>)>,
+) {
+    let hovered = hover.0.and_then(|at| nearest_dot(at, dots.iter().map(|(d, ..)| d.0)));
+    for (dot, mut transform, mut material) in &mut dots {
+        let is_hovered = hovered == Some(dot.0);
+        let size = if is_hovered { 1.9 } else { 1.0 };
+        if transform.scale.x != size {
+            transform.scale = Vec3::new(size, 1.0, size);
+        }
+        let wanted = if is_hovered { &assets.dot_hover_mat } else { &assets.dot_mat };
+        if material.0 != *wanted {
+            material.0 = wanted.clone();
+        }
+    }
 }
 
 /// A square over the snow around `center`, `half` metres each way, following the surface.

@@ -103,6 +103,8 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
       just outside, finer lines inside, no hatching; snowflakes and sparkles are blended so they
       get no outlines. Sketch: ink on warm paper, colours as grey washes, the shade told by
       hatching
+- [x] Probe dots in bright orange, so they read as something to tap; on desktop the dot a click
+      would probe grows and turns white under the pointer
 - [ ] Tune the ink styles in play (line weight, hatching density, washes); the hatching is in
       screen space (it does not move with the world)
 - [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade them if it
