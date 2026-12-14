@@ -4,7 +4,7 @@
 //! While playing, the view is orthographic from a fixed angle, like a 2D isometric game: it looks
 //! diagonally up the slope (looking down it would see the snow at a grazing angle) and never
 //! turns. The controls and the transceiver arrow work in screen directions (`screen_to_ground`).
-//! The view zooms in for probing and digging.
+//! The view zooms in for the fine search (transceiver held low), probing and digging.
 //!
 //! A scenario opens with the camera gliding from the menu's view of the avalanche down to the
 //! rescuer, eased in and out (after the debrief, from a view of the whole avalanche).
@@ -124,6 +124,9 @@ const ISO_PITCH: f32 = std::f32::consts::FRAC_PI_6;
 const ISO_DISTANCE: f32 = 80.0;
 /// Height of the view, metres: walking (a small figure on a big mountain), digging, probing.
 pub const VIEW_WALK: f32 = 28.0;
+/// Height of the view for the fine search, walking slowly with the transceiver low: close
+/// enough to place the rescuer to a few centimetres.
+const VIEW_LOW: f32 = 12.0;
 const VIEW_DIG: f32 = 8.0;
 /// Height of the view next to the probe, before digging: close enough to pick the spot.
 const VIEW_NEAR_PROBE: f32 = 11.0;
@@ -251,10 +254,11 @@ fn follow_player(
     rescue: Res<Rescue>,
     joystick: Res<Joystick>,
     mut intro: ResMut<Intro>,
-    player: Single<&Transform, (With<super::player::Player>, Without<MainCamera>)>,
+    player: Single<(&Transform, &super::player::Player), Without<MainCamera>>,
     camera: Single<(&mut Transform, &mut Projection), With<MainCamera>>,
 ) {
     let (mut camera, mut projection) = camera.into_inner();
+    let (player, rescuer) = player.into_inner();
     let dt = time.delta_secs();
     let follow = {
         let mut target = player.translation;
@@ -275,6 +279,7 @@ fn follow_player(
                 target = target.lerp(probe, 0.35 * near);
                 VIEW_WALK + (VIEW_NEAR_PROBE - VIEW_WALK) * near
             }
+            _ if rescue.tool == Tool::Transceiver && rescue.searching && rescuer.slow => VIEW_LOW,
             _ => VIEW_WALK,
         };
         // Aim at the rescuer's waist.

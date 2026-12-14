@@ -105,6 +105,8 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
       hatching
 - [x] Probe dots in bright orange, so they read as something to tap; on desktop the dot a click
       would probe grows and turns white under the pointer
+- [x] The camera zooms in (28 m to 12 m view) during the fine search with the transceiver held
+      low (Shift, the LOW button or a light push of the joystick), for placing the rescuer precisely
 - [ ] Tune the ink styles in play (line weight, hatching density, washes); the hatching is in
       screen space (it does not move with the world)
 - [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade them if it
