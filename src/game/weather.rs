@@ -57,7 +57,8 @@ fn spawn_snow(
     mut rng: ResMut<WeatherRng>,
 ) {
     let rng = &mut rng.0;
-    let unlit = |c: Color| StandardMaterial { base_color: c, unlit: true, ..default() };
+    // Blended, so drawn without writing depth: the ink outlines (see `ink`) leave them alone.
+    let unlit = |c: Color| StandardMaterial { base_color: c, unlit: true, alpha_mode: AlphaMode::Blend, ..default() };
     let flake = meshes.add(RegularPolygon::new(0.07, 6));
     let flake_mat = materials.add(unlit(Color::srgb(0.98, 0.99, 1.0)));
     let face = facing_camera();

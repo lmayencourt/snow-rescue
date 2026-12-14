@@ -10,7 +10,13 @@
 //! the light is baked in each mesh's local space, so a rotating object (the player) carries its
 //! light with it, and objects cast no shadows (see `traces` for the rescuer's soft shadow).
 
-use bevy::{mesh::VertexAttributeValues, prelude::*};
+use bevy::{
+    asset::uuid_handle,
+    mesh::VertexAttributeValues,
+    prelude::*,
+    render::render_resource::AsBindGroup,
+    shader::ShaderRef,
+};
 
 /// Direction towards the sun: low (15°), from the left of the playing view and a little uphill,
 /// so even gentle rolls of the slope turn from light into blue shade.
@@ -57,17 +63,40 @@ pub fn bake(mesh: &mut Mesh, base: Color, rotation: Quat) {
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
 }
 
-/// The material every baked object uses.
+/// The materials baked objects use.
 #[derive(Resource, Clone)]
 pub struct LookMaterials {
     /// Unlit, coloured by the baked vertex colours.
     pub surface: Handle<StandardMaterial>,
+    /// The same for figures and their gear, marked as objects for the ink (see `ink`).
+    pub figure: Handle<FigureMaterial>,
+}
+
+/// Draws a mesh in its baked vertex colours, like `surface`, and marks its pixels as an object's
+/// (alpha 0.5) for the ink pass.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct FigureMaterial {}
+
+const FIGURE_SHADER: Handle<Shader> = uuid_handle!("6f1d2c8a-3b47-4e0f-9a51-2d7c4e8b9f10");
+
+impl Material for FigureMaterial {
+    fn fragment_shader() -> ShaderRef {
+        FIGURE_SHADER.into()
+    }
 }
 
 pub fn plugin(app: &mut App) {
-    let mut materials = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
-    let surface = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() });
-    app.insert_resource(LookMaterials { surface });
+    let _ = app
+        .world_mut()
+        .resource_mut::<Assets<Shader>>()
+        .insert(&FIGURE_SHADER, Shader::from_wgsl(include_str!("shaders/figure.wgsl"), "snow_rescue/figure.wgsl"));
+    app.add_plugins(MaterialPlugin::<FigureMaterial>::default());
+    let surface = app
+        .world_mut()
+        .resource_mut::<Assets<StandardMaterial>>()
+        .add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() });
+    let figure = app.world_mut().resource_mut::<Assets<FigureMaterial>>().add(FigureMaterial {});
+    app.insert_resource(LookMaterials { surface, figure });
 }
 
 /// Components for a baked object, drawn unlit.
@@ -78,6 +107,16 @@ pub fn object(mesh: Handle<Mesh>, look: &LookMaterials) -> impl Bundle {
 /// Spawns a baked object as a child of `parent`.
 pub fn spawn(parent: &mut ChildSpawnerCommands, mesh: Handle<Mesh>, look: &LookMaterials, transform: Transform) {
     parent.spawn((object(mesh, look), transform));
+}
+
+/// Components for a part of a figure or of their gear: a baked object, marked for the ink.
+pub fn figure(mesh: Handle<Mesh>, look: &LookMaterials) -> impl Bundle {
+    (Mesh3d(mesh), MeshMaterial3d(look.figure.clone()))
+}
+
+/// Spawns a part of a figure or of their gear as a child of `parent`.
+pub fn spawn_figure(parent: &mut ChildSpawnerCommands, mesh: Handle<Mesh>, look: &LookMaterials, transform: Transform) {
+    parent.spawn((figure(mesh, look), transform));
 }
 
 #[cfg(test)]

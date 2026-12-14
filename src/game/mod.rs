@@ -6,6 +6,7 @@ mod debrief;
 mod dev;
 mod figure;
 mod hud;
+mod ink;
 mod input;
 mod look;
 mod player;
@@ -58,6 +59,7 @@ impl Plugin for GamePlugin {
                 debrief::plugin,
                 weather::plugin,
                 traces::plugin,
+                ink::plugin,
             ));
         #[cfg(not(target_arch = "wasm32"))]
         app.add_plugins(dev::plugin);

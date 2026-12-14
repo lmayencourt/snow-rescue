@@ -141,7 +141,7 @@ fn spawn_skis(commands: &mut Commands, meshes: &mut Assets<Mesh>, look: &LookMat
     let ground = terrain::height(at.x, at.y);
     let mut part = |shape: Mesh, color: Color, rotation: Quat, position: Vec3| {
         commands.spawn((
-            look::object(meshes.add(look::mesh(shape, color, rotation)), look),
+            look::figure(meshes.add(look::mesh(shape, color, rotation)), look),
             Transform::from_translation(position).with_rotation(rotation),
             DespawnOnExit(AppState::Playing),
         ));

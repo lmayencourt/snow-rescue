@@ -94,6 +94,17 @@ Build note: this machine has ~7 GB RAM and rust-analyzer builds in parallel, so 
       jacket, teal beanie, lying on their back on the slope, one arm up beside the head and one
       knee drawn up (`src/game/victim.rs`); the figure's parts can be built unlit, posed, and lit
       once in their final place
+- [x] Style setting on the title screen (`src/game/ink.rs`, `shaders/ink.wgsl`): Colour (the
+      plain baked colours, default), Ink (ink over the colours) or Sketch (black and white).
+      The ink is a post-process: outlines from the depth buffer (creases, silhouettes, skyline),
+      hatching in the shade, a slight hand-drawn wobble, faded into the haze. Works on WebGL2
+      (main depth buffer read as a float texture, MSAA off and FXAA instead, only while inked).
+      Figures and their gear mark their pixels (alpha 0.5, `look::FigureMaterial`): outlined
+      just outside, finer lines inside, no hatching; snowflakes and sparkles are blended so they
+      get no outlines. Sketch: ink on warm paper, colours as grey washes, the shade told by
+      hatching
+- [ ] Tune the ink styles in play (line weight, hatching density, washes); the hatching is in
+      screen space (it does not move with the world)
 - [ ] Tall snow blocks can hide the rescuer from the fixed camera: fade them if it
       bothers in play
 

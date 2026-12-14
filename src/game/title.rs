@@ -4,6 +4,7 @@ use bevy::prelude::*;
 
 use super::{
     AppState,
+    ink::Style,
     rescue::{Level, Seed},
     ui::*,
 };
@@ -11,7 +12,18 @@ use crate::sim::scenario::Difficulty;
 
 pub fn plugin(app: &mut App) {
     app.add_systems(OnEnter(AppState::Title), spawn_title)
-        .add_systems(Update, start_with_keyboard.run_if(in_state(AppState::Title)));
+        .add_systems(Update, (start_with_keyboard, show_style).run_if(in_state(AppState::Title)));
+}
+
+/// One of the style choices on the title screen.
+#[derive(Component)]
+struct StyleChoice(Style);
+
+/// Highlights the chosen style.
+fn show_style(style: Res<Style>, mut choices: Query<(&StyleChoice, &mut BackgroundColor)>) {
+    for (choice, mut background) in &mut choices {
+        background.set_if_neq(BackgroundColor(if choice.0 == *style { BUTTON_ACTIVE } else { BUTTON }));
+    }
 }
 
 /// Starts a new scenario with a fresh seed.
@@ -107,6 +119,25 @@ fn spawn_title(mut commands: Commands, level: Res<Level>) {
                         row.spawn(text(format!("{}. {}{current}", i + 1, difficulty.description()), 13.0, MUTED));
                     });
                 }
+                // The look of the game, shown at once on the scene behind the menu.
+                p.spawn((
+                    Node { align_items: AlignItems::Center, column_gap: px(8), margin: UiRect::top(px(4)), ..default() },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|row| {
+                    row.spawn(text("Style:", 15.0, ACCENT));
+                    for choice in Style::ALL {
+                        row.spawn((
+                            Node { padding: UiRect::axes(px(14), px(6)), border_radius: BorderRadius::all(px(8)), ..default() },
+                            BackgroundColor(BUTTON),
+                            StyleChoice(choice),
+                        ))
+                        .with_child(text(choice.label(), 14.0, TEXT))
+                        .observe(move |_: On<PointerPress>, mut style: ResMut<Style>| {
+                            *style = choice;
+                        });
+                    }
+                });
             });
         });
 }

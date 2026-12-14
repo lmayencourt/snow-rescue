@@ -10,6 +10,7 @@
 //! rescuer, eased in and out (after the debrief, from a view of the whole avalanche).
 
 use bevy::{
+    anti_alias::fxaa::Fxaa,
     camera::ScalingMode,
     picking::mesh_picking::MeshPickingCamera,
     prelude::*,
@@ -52,6 +53,10 @@ fn spawn_camera(mut commands: Commands) {
     commands.spawn((
         MainCamera,
         Camera3d::default(),
+        // Set up for the chosen style by `ink::apply_style`.
+        Msaa::default(),
+        Fxaa { enabled: false, ..default() },
+        super::ink::Ink::default(),
         MeshPickingCamera,
         // Isometric from the start: the title screen's `OnEnter` runs before this camera exists.
         iso_projection(),

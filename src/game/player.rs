@@ -125,17 +125,17 @@ fn spawn_player(
         ))
         .with_children(|root| {
             root.spawn(joint(Joint::Pelvis, 0.0, PELVIS_Y)).with_children(|pelvis| {
-                look::spawn(pelvis, hips, &look, here);
+                look::spawn_figure(pelvis, hips, &look, here);
                 work::spawn_tools(pelvis, &mut meshes, &look);
 
                 for side in [-1.0, 1.0] {
                     pelvis.spawn(joint(Joint::Hip(side), 0.1 * side, -0.04)).with_children(|hip| {
-                        look::spawn(hip, thigh.clone(), &look, here);
+                        look::spawn_figure(hip, thigh.clone(), &look, here);
                         hip.spawn(joint(Joint::Knee(side), 0.0, -LEG_SEGMENT)).with_children(|knee| {
-                            look::spawn(knee, knee_cap.clone(), &look, here);
-                            look::spawn(knee, shin.clone(), &look, here);
+                            look::spawn_figure(knee, knee_cap.clone(), &look, here);
+                            look::spawn_figure(knee, shin.clone(), &look, here);
                             // Toes forward (-z).
-                            look::spawn(knee, boot.clone(), &look, here);
+                            look::spawn_figure(knee, boot.clone(), &look, here);
                         });
                     });
                 }
@@ -143,18 +143,18 @@ fn spawn_player(
                 pelvis.spawn(joint(Joint::Torso, 0.0, 0.05)).with_children(|body| {
                     // Jacket, head with beanie and goggles, backpack on the back (+z).
                     for part in [torso, head, beanie, bobble, goggles, pack] {
-                        look::spawn(body, part, &look, here);
+                        look::spawn_figure(body, part, &look, here);
                     }
 
                     for side in [-1.0, 1.0] {
                         let at = SHOULDER_AT;
                         body.spawn(joint(Joint::Shoulder(side), at.x * side, at.y)).with_children(|shoulder| {
-                            look::spawn(shoulder, shoulder_cap.clone(), &look, here);
-                            look::spawn(shoulder, upper_arm.clone(), &look, here);
+                            look::spawn_figure(shoulder, shoulder_cap.clone(), &look, here);
+                            look::spawn_figure(shoulder, upper_arm.clone(), &look, here);
                             shoulder.spawn(joint(Joint::Elbow(side), 0.0, -ARM_SEGMENT)).with_children(|elbow| {
-                                look::spawn(elbow, elbow_cap.clone(), &look, here);
-                                look::spawn(elbow, forearm.clone(), &look, here);
-                                look::spawn(elbow, mitten.clone(), &look, here);
+                                look::spawn_figure(elbow, elbow_cap.clone(), &look, here);
+                                look::spawn_figure(elbow, forearm.clone(), &look, here);
+                                look::spawn_figure(elbow, mitten.clone(), &look, here);
                                 if side > 0.0 {
                                     // Held in front of the palm, screen facing the rescuer.
                                     elbow
@@ -164,7 +164,7 @@ fn spawn_player(
                                             Visibility::default(),
                                         ))
                                         .with_children(|held| {
-                                            look::spawn(held, transceiver.clone(), &look, Transform::default());
+                                            look::spawn_figure(held, transceiver.clone(), &look, Transform::default());
                                         });
                                 }
                             });

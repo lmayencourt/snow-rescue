@@ -312,15 +312,15 @@ pub fn spawn_tools(pelvis: &mut ChildSpawnerCommands, meshes: &mut Assets<Mesh>,
     let snow = part(Sphere::new(0.09).mesh().ico(1).unwrap(), Color::srgb(0.95, 0.97, 1.0));
 
     pelvis.spawn((HeldProbe, Transform::default(), Visibility::Hidden)).with_children(|p| {
-        p.spawn((look::object(probe, look), Transform::from_xyz(0.0, -PROBE_SHOWN / 2.0, 0.0)));
+        p.spawn((look::figure(probe, look), Transform::from_xyz(0.0, -PROBE_SHOWN / 2.0, 0.0)));
     });
     pelvis.spawn((HeldShovel, Transform::default(), Visibility::Hidden)).with_children(|s| {
-        s.spawn((look::object(shaft, look), Transform::from_xyz(0.0, -(SHOVEL_LENGTH - 0.12) / 2.0, 0.0)));
-        look::spawn(s, grip, look, Transform::default());
-        look::spawn(s, blade, look, Transform::from_xyz(0.0, -SHOVEL_LENGTH, 0.0));
+        s.spawn((look::figure(shaft, look), Transform::from_xyz(0.0, -(SHOVEL_LENGTH - 0.12) / 2.0, 0.0)));
+        look::spawn_figure(s, grip, look, Transform::default());
+        look::spawn_figure(s, blade, look, Transform::from_xyz(0.0, -SHOVEL_LENGTH, 0.0));
         // The load sits in the scoop, on the front of the blade.
         s.spawn((ShovelLoad, Transform::from_xyz(0.0, -SHOVEL_LENGTH + 0.02, -0.05), Visibility::Hidden))
-            .with_children(|l| look::spawn(l, snow, look, Transform::from_scale(Vec3::new(1.0, 0.8, 0.7))));
+            .with_children(|l| look::spawn_figure(l, snow, look, Transform::from_scale(Vec3::new(1.0, 0.8, 0.7))));
     });
 }
 

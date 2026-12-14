@@ -42,6 +42,9 @@ cargo test --lib
 | Probe | Click on the grid | Tap on the grid (the nearest spot not probed yet) |
 | Back to the menu | Esc twice, or the MENU button | MENU (top left), twice |
 
+The title screen also offers a choice of style: Colour (default), Ink (ink lines and hatching
+over the colours) or Sketch (black and white, ink on paper).
+
 ## Code layout
 
 - `src/sim/`: game rules without rendering, unit tested: transceiver field model, survival curve,

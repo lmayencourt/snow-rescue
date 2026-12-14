@@ -170,7 +170,7 @@ pub struct RescueAssets {
     /// Shapes of the snow chunks thrown off the shovel.
     chunks: Vec<Handle<Mesh>>,
     snow_mat: Handle<StandardMaterial>,
-    victim_mat: Handle<StandardMaterial>,
+    victim_mat: Handle<look::FigureMaterial>,
 }
 
 #[derive(Component)]
@@ -250,7 +250,7 @@ fn load_assets(
                 .collect()
         },
         snow_mat: look.surface.clone(),
-        victim_mat: look.surface.clone(),
+        victim_mat: look.figure.clone(),
     });
 }
 
